@@ -983,3 +983,122 @@
   font-size: var(--fs-sm);
   color: var(--text-muted);
 }
+.codex-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.codex-panel .chat-messages {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.codex-account,
+.codex-preview footer {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.5rem;
+}
+.codex-account strong {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.codex-auto-merge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.codex-auto-merge[aria-pressed='true'] {
+  background: var(--accent);
+  color: white;
+}
+.codex-account p {
+  width: 100%;
+  margin: 0;
+  user-select: text;
+}
+.codex-device-code > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.codex-preview {
+  max-height: 55%;
+  overflow: auto;
+  padding: 0.7rem;
+  border-block: 1px solid var(--border);
+}
+.codex-preview article {
+  padding: 0.5rem 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.codex-preview label,
+.codex-preview del,
+.codex-preview small {
+  display: block;
+}
+.codex-preview p {
+  margin: 0.25rem 0;
+}
+.codex-preview del {
+  opacity: 0.65;
+}
+.codex-preview footer {
+  position: sticky;
+  bottom: 0;
+  justify-content: flex-end;
+  background: var(--chat-bg);
+}
+.codex-panel textarea {
+  width: 100%;
+  min-height: 4rem;
+  resize: vertical;
+}
+.codex-panel pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.codex-command summary {
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+  cursor: pointer;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.codex-command summary::-webkit-details-marker {
+  display: none;
+}
+.codex-command summary > svg {
+  flex: none;
+}
+.codex-command[open] summary > svg {
+  transform: rotate(90deg);
+}
+.codex-command-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.codex-sheet-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 10rem;
+  object-fit: contain;
+}
+.codex-edit-images {
+  display: flex;
+  gap: 6px;
+}
+.codex-edit-images figure {
+  min-width: 0;
+  margin: 0;
+}
+.codex-edit-images figcaption {
+  color: var(--chat-muted);
+}

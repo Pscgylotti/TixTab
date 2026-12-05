@@ -16,6 +16,12 @@ import { multiply, transformPolygon } from './pdfNightGeometry';
 import { inlineImageEnd } from './pdfInlineImage';
 
 export type SourceRef = [number, number];
+export interface InlineImagePart {
+  stream: SourceRef;
+  start: number;
+  end: number;
+  spaceAfter?: boolean;
+}
 /** Metadata only: never keep decoded image bytes in the reader's index. */
 export interface SourceImage {
   polygon: number[];
@@ -23,7 +29,7 @@ export interface SourceImage {
   height: number;
   owner: SourceRef;
   ref?: SourceRef;
-  inline?: { stream: SourceRef; start: number; end: number; dict: string };
+  inline?: InlineImagePart & { dict: string; parts?: InlineImagePart[] };
 }
 const identity = [1, 0, 0, 1, 0, 0];
 const operatorDecoder = new TextDecoder('latin1');
@@ -97,15 +103,37 @@ export function sourceRef(ref: PDFRef): SourceRef {
 export const lookupRef = (doc: PDFDocument, ref: SourceRef) =>
   doc.context.lookup(PDFRef.of(...ref));
 
+export interface ImageDrawStep {
+  start: number;
+  end: number;
+  data: Uint8Array;
+  resources?: PDFDict;
+  form?: PDFRawStream;
+  operand?: string;
+}
+export interface InspectedDraw {
+  page: number;
+  image: SourceImage;
+  dict: PDFDict;
+  path: ImageDrawStep[];
+  annotation: boolean;
+}
+
 /** Parse drawing operators, not pixels. Strings/arrays are parsed as PDF
  * objects so operator-looking bytes inside text cannot affect the CTM. */
-export async function sourceImages(doc: PDFDocument, check = () => {}) {
+export async function sourceImages(
+  doc: PDFDocument,
+  check = () => {},
+  inspect?: (draw: InspectedDraw) => void,
+) {
   const refs = new WeakMap<PDFObject, PDFRef>();
   for (const [ref, object] of doc.context.enumerateIndirectObjects()) refs.set(object, ref);
   const result: SourceImage[][] = [],
     native: boolean[] = [];
   for (const page of doc.getPages()) {
     const images: SourceImage[] = [];
+    const path: ImageDrawStep[] = [];
+    let annotation = false;
     let safe = true,
       operations = 0,
       deadline = performance.now() + 12;
@@ -114,23 +142,27 @@ export async function sourceImages(doc: PDFDocument, check = () => {}) {
       matrix: number[],
       owner: PDFRef,
       locator: Pick<SourceImage, 'ref' | 'inline'>,
+      step?: ImageDrawStep,
     ) => {
       const mask = get(dict, 'ImageMask');
       if (mask instanceof PDFBool && mask.asBoolean()) {
         safe = false;
-        return;
+        if (!inspect) return;
       }
       const width = num(dict, 'Width'),
         height = num(dict, 'Height');
       if (!(width > 0 && height > 0) || !matrix.every(Number.isFinite)) return;
       if (images.length >= 4096) throw new Error('PDF image count limit');
-      images.push({
+      const image = {
         polygon: transformPolygon([0, 0, 1, 0, 1, 1, 0, 1], matrix),
         width,
         height,
         owner: sourceRef(owner),
         ...locator,
-      });
+      };
+      if (inspect && step)
+        inspect({ page: result.length, image, dict, path: [...path, step], annotation });
+      if (!(mask instanceof PDFBool && mask.asBoolean())) images.push(image);
     };
     const walk = async (
       streams: PDFRawStream[],
@@ -142,115 +174,173 @@ export async function sourceImages(doc: PDFDocument, check = () => {}) {
       if (ancestors.size > 32) throw new Error('PDF image nesting limit');
       let matrix = initial;
       const stack: number[][] = [];
+      // /Contents arrays form one logical content stream. Dictionaries, text
+      // arrays and operator operands can continue in the next physical stream.
+      const chunks: { stream: PDFRawStream; data: Uint8Array; start: number; end: number }[] = [];
+      let length = 0;
       for (const stream of streams) {
         check();
         const data = decodePDFRawStream(stream).decode();
-        if (data.length > 32_000_000) throw new Error('PDF content size limit');
-        const bytes = ByteStream.of(data),
-          parser = PDFObjectParser.forByteStream(
-            bytes as unknown as Parameters<typeof PDFObjectParser.forByteStream>[0],
-            doc.context,
-          );
-        let operands: (PDFObject | number)[] = [];
-        while (!bytes.done()) {
-          while (!bytes.done()) {
-            if (white(bytes.peek())) bytes.next();
-            else if (bytes.peek() === 37) {
-              while (!bytes.done() && ![10, 13].includes(bytes.next())) {}
-            } else break;
-          }
-          if (bytes.done()) break;
-          if (++operations > 1_000_000) throw new Error('PDF content operation limit');
-          if (operations % 2048 === 0) {
-            // Yield by elapsed work, not token count: vector PDFs can contain
-            // millions of tiny operands, each fixed timer adding OS latency.
-            if (performance.now() >= deadline) {
-              await new Promise<void>((r) => setTimeout(r, 0));
-              deadline = performance.now() + 12;
-            }
-            check();
-          }
-          const start = bytes.offset(),
-            c = bytes.peek();
-          if ([47, 40, 60, 91, 43, 45, 46].includes(c) || (c >= 48 && c <= 57)) {
-            operands.push(
-              c === 43 || c === 45 || c === 46 || (c >= 48 && c <= 57)
-                ? numericOperand(bytes)
-                : parser.parseObject(),
-            );
-            if (operands.length > 4096) throw new Error('PDF operand limit');
-            continue;
-          }
-          while (!bytes.done() && !delimiter(bytes.peek())) bytes.next();
-          if (bytes.offset() === start) {
-            bytes.next();
-            operands = [];
-            continue;
-          }
-          const op = operatorDecoder.decode(data.subarray(start, bytes.offset()));
-          if (op === 'q') stack.push(matrix);
-          else if (op === 'Q') matrix = stack.pop() ?? matrix;
-          else if (op === 'cm' && operands.length >= 6)
-            matrix = multiply(
-              matrix,
-              operands.slice(-6).map((n) => Number(n.toString())),
-            );
-          else if (op === 'gs') safe = false;
-          else if (op === 'Do' && operands[0] instanceof PDFName) {
-            const objects = resources?.lookup(name('XObject'));
-            const object = objects instanceof PDFDict ? objects.lookup(operands[0]) : undefined;
-            if (object instanceof PDFRawStream) {
-              const subtype = get(object.dict, 'Subtype'),
-                ref = refs.get(object);
-              if (subtype === name('Image') && ref)
-                add(object.dict, matrix, owner, { ref: sourceRef(ref) });
-              else if (subtype === name('Form') && !ancestors.has(object)) {
-                const own = get(object.dict, 'Resources');
-                await walk(
-                  [object],
-                  own instanceof PDFDict ? own : resources,
-                  own instanceof PDFDict && ref ? ref : owner,
-                  multiply(matrix, array(object.dict, 'Matrix', identity)),
-                  new Set([...ancestors, object]),
-                );
-              }
-            }
-          } else if (op === 'BI') {
-            safe = false;
-            const dict = doc.context.obj({ Type: 'XObject', Subtype: 'Image' });
-            for (;;) {
-              while (white(bytes.peek())) bytes.next();
-              if (
-                bytes.peek() === 73 &&
-                bytes.peekAhead(1) === 68 &&
-                delimiter(bytes.peekAhead(2))
-              ) {
-                bytes.next();
-                bytes.next();
-                break;
-              }
-              const key = parser.parseObject();
-              if (!(key instanceof PDFName)) throw new Error('PDF inline image dictionary invalid');
-              dict.set(
-                name(keys[key.decodeText()] ?? key.decodeText()),
-                expand(parser.parseObject()),
-              );
-            }
-            if (bytes.next() === 13 && bytes.peek() === 10) bytes.next();
-            const first = bytes.offset(),
-              end = inlineImageEnd(data, first, dict, resources);
-            bytes.moveTo(end);
-            while (white(bytes.peek())) bytes.next();
-            if (bytes.next() !== 69 || bytes.next() !== 73)
-              throw new Error('PDF inline image terminator missing');
-            const ref = refs.get(stream);
-            if (!ref) throw new Error('PDF inline image stream reference missing');
-            add(dict, matrix, owner, {
-              inline: { stream: sourceRef(ref), start: first, end, dict: dict.toString() },
-            });
-          }
-          operands = [];
+        if (length + data.length + 1 > 32_000_000) throw new Error('PDF content size limit');
+        chunks.push({ stream, data, start: length, end: length + data.length });
+        length += data.length + 1;
+      }
+      if (!length) return;
+      const data = chunks.length === 1 ? chunks[0].data : new Uint8Array(length);
+      if (chunks.length > 1)
+        for (const chunk of chunks) {
+          data.set(chunk.data, chunk.start);
+          // Match PDFium's stream-boundary separator; adjacent operators must
+          // not merge when the producer omitted trailing/leading whitespace.
+          data[chunk.end] = 32;
         }
+      const bytes = ByteStream.of(data),
+        parser = PDFObjectParser.forByteStream(
+          bytes as unknown as Parameters<typeof PDFObjectParser.forByteStream>[0],
+          doc.context,
+        );
+      let operands: (PDFObject | number)[] = [];
+      let operandStart = 0;
+      while (!bytes.done()) {
+        while (!bytes.done()) {
+          if (white(bytes.peek())) bytes.next();
+          else if (bytes.peek() === 37) {
+            while (!bytes.done() && ![10, 13].includes(bytes.next())) {}
+          } else break;
+        }
+        if (bytes.done()) break;
+        if (++operations > 1_000_000) throw new Error('PDF content operation limit');
+        if (operations % 2048 === 0) {
+          // Yield by elapsed work, not token count: vector PDFs can contain
+          // millions of tiny operands, each fixed timer adding OS latency.
+          if (performance.now() >= deadline) {
+            await new Promise<void>((r) => setTimeout(r, 0));
+            deadline = performance.now() + 12;
+          }
+          check();
+        }
+        const start = bytes.offset(),
+          c = bytes.peek();
+        if ([47, 40, 60, 91, 43, 45, 46].includes(c) || (c >= 48 && c <= 57)) {
+          if (!operands.length) operandStart = start;
+          operands.push(
+            c === 43 || c === 45 || c === 46 || (c >= 48 && c <= 57)
+              ? numericOperand(bytes)
+              : parser.parseObject(),
+          );
+          if (operands.length > 4096) throw new Error('PDF operand limit');
+          continue;
+        }
+        while (!bytes.done() && !delimiter(bytes.peek())) bytes.next();
+        if (bytes.offset() === start) {
+          bytes.next();
+          operands = [];
+          continue;
+        }
+        const op = operatorDecoder.decode(data.subarray(start, bytes.offset()));
+        if (op === 'q') stack.push(matrix);
+        else if (op === 'Q') matrix = stack.pop() ?? matrix;
+        else if (op === 'cm' && operands.length >= 6)
+          matrix = multiply(
+            matrix,
+            operands.slice(-6).map((n) => Number(n.toString())),
+          );
+        else if (op === 'gs') safe = false;
+        else if (op === 'Do' && operands[0] instanceof PDFName) {
+          const objects = resources?.lookup(name('XObject'));
+          const object = objects instanceof PDFDict ? objects.lookup(operands[0]) : undefined;
+          if (object instanceof PDFRawStream) {
+            const subtype = get(object.dict, 'Subtype'),
+              ref = refs.get(object);
+            if (subtype === name('Image') && ref)
+              add(
+                object.dict,
+                matrix,
+                owner,
+                { ref: sourceRef(ref) },
+                inspect && {
+                  start: operandStart,
+                  end: bytes.offset(),
+                  data,
+                  resources,
+                  operand: operands[0].toString(),
+                },
+              );
+            else if (subtype === name('Form') && !ancestors.has(object)) {
+              const own = get(object.dict, 'Resources');
+              if (inspect)
+                path.push({
+                  start: operandStart,
+                  end: bytes.offset(),
+                  data,
+                  resources,
+                  form: object,
+                  operand: operands[0].toString(),
+                });
+              await walk(
+                [object],
+                own instanceof PDFDict ? own : resources,
+                own instanceof PDFDict && ref ? ref : owner,
+                multiply(matrix, array(object.dict, 'Matrix', identity)),
+                new Set([...ancestors, object]),
+              );
+              if (inspect) path.pop();
+            }
+          }
+        } else if (op === 'BI') {
+          safe = false;
+          const dict = doc.context.obj({ Type: 'XObject', Subtype: 'Image' });
+          for (;;) {
+            while (white(bytes.peek())) bytes.next();
+            if (bytes.peek() === 73 && bytes.peekAhead(1) === 68 && delimiter(bytes.peekAhead(2))) {
+              bytes.next();
+              bytes.next();
+              break;
+            }
+            const key = parser.parseObject();
+            if (!(key instanceof PDFName)) throw new Error('PDF inline image dictionary invalid');
+            dict.set(
+              name(keys[key.decodeText()] ?? key.decodeText()),
+              expand(parser.parseObject()),
+            );
+          }
+          if (bytes.next() === 13 && bytes.peek() === 10) bytes.next();
+          const first = bytes.offset(),
+            end = inlineImageEnd(data, first, dict, resources);
+          bytes.moveTo(end);
+          while (white(bytes.peek())) bytes.next();
+          if (bytes.next() !== 69 || bytes.next() !== 73)
+            throw new Error('PDF inline image terminator missing');
+          // Keep offsets relative to the original decoded streams so image
+          // extraction still works, including payloads crossing a boundary.
+          const parts = chunks
+            .filter((chunk) => chunk.start < end && chunk.end + 1 > first)
+            .map((chunk): InlineImagePart => {
+              const ref = refs.get(chunk.stream);
+              if (!ref) throw new Error('PDF inline image stream reference missing');
+              return {
+                stream: sourceRef(ref),
+                start: Math.min(Math.max(first - chunk.start, 0), chunk.data.length),
+                end: Math.min(end, chunk.end) - chunk.start,
+                ...(chunks.length > 1 && end > chunk.end ? { spaceAfter: true } : {}),
+              };
+            });
+          if (!parts.length) throw new Error('PDF inline image data missing');
+          add(
+            dict,
+            matrix,
+            owner,
+            {
+              inline: {
+                ...parts[0],
+                dict: dict.toString(),
+                ...(parts.length > 1 ? { parts } : {}),
+              },
+            },
+            inspect && { start, end: bytes.offset(), data, resources },
+          );
+        }
+        operands = [];
       }
     };
     const contents = page.node.Contents();
@@ -265,6 +355,7 @@ export async function sourceImages(doc: PDFDocument, check = () => {}) {
           : [];
     await walk(streams, page.node.Resources(), page.ref, identity, new Set());
     const annotations = page.node.Annots();
+    annotation = true;
     if (annotations)
       for (const entry of annotations.asArray()) {
         const annotation = doc.context.lookup(entry);

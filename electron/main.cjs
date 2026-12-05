@@ -7,6 +7,7 @@ const {
   shell,
   ipcMain,
   powerMonitor,
+  powerSaveBlocker,
   nativeTheme,
   safeStorage,
   screen,
@@ -30,6 +31,7 @@ const { createNeuralDictation } = require('./neural-dictation.cjs');
 const { createWindowsSpeech, createSystemSpeechRouter } = require('./windows-speech.cjs');
 const { createPenTailVoice } = require('./pen-tail-voice.cjs');
 const { bindWindowLifecycle } = require('./window-lifecycle.cjs');
+const { bindWindowFullscreen } = require('./window-fullscreen.cjs');
 const { createRuntimeInstaller } = require('./runtime-installer.cjs');
 const { createPdfEditor } = require('./pdf-editor.cjs');
 const { createImageExport } = require('./image-export.cjs');
@@ -83,8 +85,16 @@ else
 app.whenReady().then(() => {
   if (!singleInstance) return;
   Menu.setApplicationMenu(null);
+  const { displayDensities } = require('./display-density.cjs');
+  const refreshInkDisplays = () => {
+    if (documentWindow && !documentWindow.isDestroyed())
+      documentWindow.webContents.send('ink:displays', displayDensities(screen));
+  };
+  for (const event of ['display-added', 'display-removed', 'display-metrics-changed'])
+    screen.on(event, refreshInkDisplays);
   const systemLanguageArguments = [
     '--tixtab-system-languages=' + JSON.stringify(app.getPreferredSystemLanguages()),
+    '--tixtab-ink-displays=' + JSON.stringify(displayDensities(screen)),
   ];
   const batchPdf = require('./batch-pdf.cjs').createBatchPdf({
     showItemInFolder: (file) => shell.showItemInFolder(file),
@@ -580,6 +590,27 @@ app.whenReady().then(() => {
   });
   app.once('before-quit', () => tailVoice.dispose());
   const chatOwners = new WeakSet();
+  const codexAgent = require('./codex-agent.cjs').createCodexAgent({
+    profile: app.getPath('userData'),
+    userHome: app.getPath('home'),
+    vendor: app.isPackaged
+      ? path.join(path.dirname(app.getPath('exe')), 'native', 'codex')
+      : path.resolve(
+          __dirname,
+          '../node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc',
+        ),
+    shell,
+  });
+  app.once('before-quit', () => codexAgent.dispose());
+  ipcMain.handle('agent:run', async (event, request) => {
+    if (!providerSender(event) || event.sender !== documentWindow?.webContents)
+      return { ok: false, error: 'Invalid window' };
+    try {
+      return { ok: true, data: await codexAgent.run(event.sender, request) };
+    } catch (e) {
+      return { ok: false, error: String(e.message).slice(0, 1500) };
+    }
+  });
   app.once('before-quit', () => chatgpt.dispose());
   ipcMain.handle('chatgpt:run', async (event, request) => {
     if (!providerSender(event)) return { ok: false, error: 'invalid' };
@@ -819,7 +850,73 @@ app.whenReady().then(() => {
   });
   win.once('ready-to-show', () => win.show());
   documentWindow = win;
+  win.webContents.on('did-finish-load', refreshInkDisplays);
+  const captureDrag = require('./capture-drag.cjs').createCaptureDrag({
+    BrowserWindow,
+    nativeImage,
+    screen,
+    owner: win,
+    root: path.join(app.getPath('temp'), 'tixtab-capture-drag'),
+  });
+  ipcMain.handle('capture:drag', (event, request) => {
+    if (
+      event.sender !== win.webContents ||
+      event.senderFrame !== event.sender.mainFrame ||
+      !trusted(event.sender.getURL())
+    )
+      return { ok: false };
+    if (request?.action === 'prepare') return captureDrag.prepare(request);
+    if (request?.action === 'start') return captureDrag.start(request.token);
+    if (request?.action === 'release') captureDrag.release(request.token);
+    return { ok: false };
+  });
+  ipcMain.on('capture:drag-drop', (event, token, action) =>
+    captureDrag.drop(event.sender, token, action),
+  );
+  app.once('before-quit', () => captureDrag.dispose());
+  win.once('closed', () => captureDrag.dispose());
+  win.webContents.on('render-process-gone', () => captureDrag.dispose(true));
+  const projectDrag = require('./project-drag.cjs').createProjectDrag({
+    owner: win,
+    screen,
+    root: path.join(app.getPath('temp'), 'tixtab-project-drag'),
+    library: app.isPackaged
+      ? path.join(path.dirname(app.getPath('exe')), 'native', 'TixTab.ProjectDrag.dll')
+      : path.resolve(
+          __dirname,
+          '..',
+          '.cache',
+          'project-drag',
+          'Release',
+          'TixTab.ProjectDrag.dll',
+        ),
+  });
+  ipcMain.handle('project:drag', (event, request) => {
+    if (
+      process.platform !== 'win32' ||
+      event.sender !== win.webContents ||
+      event.senderFrame !== event.sender.mainFrame ||
+      !trusted(event.sender.getURL())
+    )
+      return { ok: false };
+    if (request?.action === 'begin') return projectDrag.begin(request.region);
+    if (request?.action === 'drop')
+      return projectDrag.drop(request.token, request.name, request.data);
+    if (request?.action === 'release') projectDrag.release(request.token);
+    return { ok: false };
+  });
+  win.webContents.on('render-process-gone', projectDrag.reset);
+  win.webContents.on('did-start-loading', projectDrag.reset);
+  win.once('closed', () => {
+    ipcMain.removeHandler('project:drag');
+    projectDrag.reset();
+  });
   bindWindowLifecycle(win, app);
+  const fullscreenControls = bindWindowFullscreen(win, app, powerSaveBlocker);
+  ipcMain.handle('window:fullscreen-keep-awake', (event, enabled) => {
+    if (event.sender !== win.webContents || !trusted(event.sender.getURL())) return false;
+    return fullscreenControls.configureKeepAwake(enabled);
+  });
   const detachClipboard = attachClipboardNotifications(win, clipboardShelf.capture);
   app.once('before-quit', detachClipboard);
   const penHaptics = createPenHaptics({
@@ -842,15 +939,6 @@ app.whenReady().then(() => {
   for (const event of ['hide', 'show', 'minimize', 'restore']) win.on(event, visibility);
   win.on('enter-full-screen', () => win.webContents.send('window:fullscreen-changed', true));
   win.on('leave-full-screen', () => win.webContents.send('window:fullscreen-changed', false));
-  win.webContents.on('before-input-event', (event, input) => {
-    if (
-      input.type === 'keyDown' &&
-      (input.key === 'F11' || (input.key === 'Escape' && win.isFullScreen()))
-    ) {
-      event.preventDefault();
-      win.setFullScreen(input.key === 'F11' ? !win.isFullScreen() : false);
-    }
-  });
   let chatWindow = null;
   win.webContents.setWindowOpenHandler(({ url, frameName }) => {
     if (

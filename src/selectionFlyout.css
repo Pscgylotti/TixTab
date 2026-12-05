@@ -6,6 +6,28 @@
   scrollbar-gutter: auto;
   scrollbar-width: thin;
 }
+.selection-flyout.compact-translation {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-2);
+}
+.compact-translation .translation-result {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  max-height: min(220px, 35dvh);
+  padding: 8px 0;
+  font-size: var(--fs-md);
+  line-height: 1.6;
+  overflow: auto;
+}
+.compact-translation .translation-read {
+  flex: none;
+  padding: 8px;
+}
 .selection-flyout.expanded {
   display: flex;
   flex-direction: column;

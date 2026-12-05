@@ -99,7 +99,7 @@ test('OCR drag selection keeps word spaces, line breaks and CJK spacing in copy 
     expect((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n')).toBe(
       expected,
     );
-    await page.getByRole('button', { name: '翻译', exact: true }).click();
+    await page.getByRole('button', { name: '翻译设置', exact: true }).click();
     expect(await page.locator('.translation-source').textContent()).toBe(expected);
     await page.getByRole('button', { name: '关闭划词工具' }).click();
     await drag(0, 9, true);

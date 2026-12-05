@@ -36,6 +36,9 @@ async function load(page: Page) {
               width: 80,
               height: 80,
             },
+            ...(n === 2
+              ? [{ id: 'ink-photo', kind: 'image', data, x: 140, y: 300, width: 230, height: 150 }]
+              : []),
           ],
         })),
       }),
@@ -133,7 +136,9 @@ for (const mode of ['continuous', 'dual']) {
     expect((await project(page)).pages[2].strokes).toHaveLength(2);
     await erase('pointerdown');
     await erase('pointerup');
-    expect((await project(page)).pages[2].strokes).toHaveLength(0);
+    const erasedPage = (await project(page)).pages[2];
+    expect(erasedPage.strokes).toHaveLength(0);
+    expect(erasedPage.images.map((image: { id: string }) => image.id)).toContain('ink-photo');
     await page.getByRole('button', { name: '撤销', exact: true }).click();
     expect((await project(page)).pages[2].strokes).toHaveLength(2);
     // The right-hand page must remain in the same spread, with its own edit target.
@@ -172,7 +177,7 @@ for (const mode of ['continuous', 'dual']) {
     await page.keyboard.press('Delete');
     n = await project(page);
     expect(n.pages[3].images).toHaveLength(0);
-    expect(n.pages[2].images).toHaveLength(1);
+    expect(n.pages[2].images.map((image: { id: string }) => image.id)).toEqual(['i2', 'ink-photo']);
     await editorAt(page, 3).click({ position: { x: 60, y: 100 } });
     await page.getByRole('button', { name: '文本框', exact: true }).click();
     await page.getByLabel('文本框内容', { exact: true }).fill('Right page');

@@ -24,14 +24,18 @@ export async function decodeSourceImage(
 ) {
   if (image.width * image.height > 64_000_000 || Math.max(image.width, image.height) > 32767)
     return null;
+  const bytes = await isolatedImagePdf(source, image, check);
+  if (!bytes) return null;
+  return decodeIsolated(api, bytes, maxPixels, check);
+}
+
+export async function isolatedImagePdf(source: PDFDocument, image: SourceImage, check: () => void) {
   let stream: PDFRawStream;
   if (image.ref) {
     const object = lookupRef(source, image.ref);
     if (!(object instanceof PDFRawStream)) throw new Error('PDF image stream unavailable');
     stream = object;
   } else if (image.inline) {
-    const object = lookupRef(source, image.inline.stream);
-    if (!(object instanceof PDFRawStream)) throw new Error('PDF inline source unavailable');
     const dict = PDFObjectParser.forByteStream(
       ByteStream.of(new TextEncoder().encode(image.inline.dict)) as unknown as Parameters<
         typeof PDFObjectParser.forByteStream
@@ -39,10 +43,29 @@ export async function decodeSourceImage(
       source.context,
     ).parseObject();
     if (!(dict instanceof PDFDict)) throw new Error('PDF inline dictionary unavailable');
-    stream = PDFRawStream.of(
-      dict,
-      decodePDFRawStream(object).decode().subarray(image.inline.start, image.inline.end),
-    );
+    const chunks = (image.inline.parts ?? [image.inline]).map((part) => {
+      check();
+      const object = lookupRef(source, part.stream);
+      if (!(object instanceof PDFRawStream)) throw new Error('PDF inline source unavailable');
+      const bytes = decodePDFRawStream(object).decode().subarray(part.start, part.end);
+      if (!part.spaceAfter) return bytes;
+      const spaced = new Uint8Array(bytes.length + 1);
+      spaced.set(bytes);
+      spaced[bytes.length] = 32;
+      return spaced;
+    });
+    const data =
+      chunks.length === 1
+        ? chunks[0]
+        : new Uint8Array(chunks.reduce((size, chunk) => size + chunk.length, 0));
+    if (chunks.length > 1) {
+      let offset = 0;
+      for (const chunk of chunks) {
+        data.set(chunk, offset);
+        offset += chunk.length;
+      }
+    }
+    stream = PDFRawStream.of(dict, data);
   } else return null;
   check();
   const target = await PDFDocument.create(),
@@ -72,7 +95,14 @@ export async function decodeSourceImage(
       target.context.flateStream(`q ${image.width} 0 0 ${image.height} 0 0 cm /Source Do Q`),
     ),
   );
-  const bytes = await target.save({ useObjectStreams: false });
+  return target.save({ useObjectStreams: false });
+}
+async function decodeIsolated(
+  api: WrappedPdfiumModule,
+  bytes: Uint8Array,
+  maxPixels: number,
+  check: () => void,
+) {
   check();
   const memory = api.pdfium as typeof api.pdfium & { HEAPU8: Uint8Array };
   const pointer = memory.wasmExports.malloc(bytes.length);

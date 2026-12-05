@@ -10,6 +10,7 @@ export function useSelectionPlacement(
   hand: WritingHand,
   expanded: boolean,
   enabled = true,
+  compactTranslation = false,
 ) {
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState(() =>
@@ -73,7 +74,7 @@ export function useSelectionPlacement(
       const next = placeSelectionFlyout(
         viewport,
         {
-          width: expanded ? 408 : Math.ceil(compactWidth || 268),
+          width: expanded ? 408 : compactTranslation ? 320 : Math.ceil(compactWidth || 268),
           height: element.scrollHeight + 2,
         },
         anchor,
@@ -122,6 +123,6 @@ export function useSelectionPlacement(
       visualViewport?.removeEventListener('resize', schedule);
       visualViewport?.removeEventListener('scroll', schedule);
     };
-  }, [selection, hand, expanded, enabled]);
+  }, [selection, hand, expanded, enabled, compactTranslation]);
   return { ref, position };
 }

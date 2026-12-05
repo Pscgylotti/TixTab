@@ -139,8 +139,17 @@ export default function PresentationView({
         !['Escape', 'F11'].includes(event.key)
       )
         return;
-      event.preventDefault();
       event.stopImmediatePropagation();
+      // Isolate the editor's shortcuts without cancelling native keys such as Alt+F4.
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (
+        !['Escape', 'F11', 'ArrowRight', 'PageDown', ' ', 'ArrowLeft', 'PageUp'].includes(
+          event.key,
+        ) &&
+        !(mode === 'continuous' && ['ArrowUp', 'ArrowDown'].includes(event.key))
+      )
+        return;
+      event.preventDefault();
       if (event.key === 'Escape' || event.key === 'F11') close.current();
       else if (['ArrowRight', 'PageDown', ' '].includes(event.key)) {
         if (mode === 'continuous')

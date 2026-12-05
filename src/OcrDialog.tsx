@@ -1,5 +1,7 @@
 import WindowsAiOcrSettings from './WindowsAiOcrSettings';
 import TaskCenterButton from './TaskCenterButton';
+import { useCaptureDrag } from './useCaptureDrag';
+import type { ImportedImage } from './svgImport';
 import NativeCppOcrSettings from './NativeCppOcrSettings';
 import { t as tr, useLocale } from './i18n';
 import { useEffect, useRef, useState } from 'react';
@@ -13,10 +15,12 @@ export default function OcrDialog({
   image,
   onClose,
   onRead,
+  onInsert,
 }: {
   image: string;
   onClose: () => void;
   onRead: (text: string) => void;
+  onInsert: (image: ImportedImage) => void;
 }) {
   useLocale();
   const api = useProviderConfig('ocr', loadOcrProvider());
@@ -27,6 +31,7 @@ export default function OcrDialog({
     [status, setStatus] = useState(''),
     [busy, setBusy] = useState(false);
   const [device, setDevice] = useState(loadOcrDevice);
+  const drag = useCaptureDrag(image, onInsert, setStatus);
   const abort = useRef<AbortController | null>(null);
   useEffect(
     () => () => {
@@ -83,7 +88,7 @@ export default function OcrDialog({
           <button onClick={onClose}>{tr('关闭')}</button>
         </header>
         <div className="ocr-body">
-          <img src={image} alt={tr('选中区域')} />
+          <img src={image} alt={tr('选中区域')} {...drag} />
           <label>
             {tr('识别后端')}
             <select

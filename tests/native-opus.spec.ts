@@ -13,7 +13,7 @@ async function selectText(page: Page) {
       getSelection()!.addRange(range);
       el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
     });
-  await page.locator('.selection-actions button').nth(1).click();
+  await page.getByRole('button', { name: /^(翻译设置|Translation settings)$/ }).click();
   await page.locator('.translation-heading button').click();
 }
 async function prepare(page: Page) {

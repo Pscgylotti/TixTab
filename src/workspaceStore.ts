@@ -11,7 +11,8 @@ import {
   type Page,
 } from './model';
 import { restore } from './storage';
-import { deleteFormulaDrafts } from './formulaDraft';
+import { deleteFormulaDrafts, formulaDraftKey, loadFormulaDraft } from './formulaDraft';
+import { deleteAssistantDrafts, hasAssistantDraft } from './assistantDrafts';
 import { performanceLedger, trackPerformance } from './performanceLedger';
 
 export interface WorkspaceView {
@@ -89,6 +90,7 @@ export interface WorkspaceFolder {
   name: string;
 }
 export const defaultView: WorkspaceView = { index: 0, zoom: 0.78, mode: 'single' };
+export const defaultPdfView: WorkspaceView = { ...defaultView, mode: 'continuous' };
 let connection: Promise<IDBDatabase> | undefined;
 // Only keep the active document's immutable references. Sources are stored once,
 // and unchanged pages never go through structured cloning on a pen autosave.
@@ -214,7 +216,7 @@ async function saveWorkspaceDocumentImpl(
           hasPdf: false,
         },
       });
-      activeDraft = id;
+      if (activate) activeDraft = id;
       return { pageWrites: 0, sourceWrites: 0 };
     }
   }
@@ -369,22 +371,43 @@ export async function findWorkspacePdfProjects(path: string, fingerprint: string
   }
   return matches.sort((a, b) => b.updatedAt - a.updatedAt);
 }
-export function bootstrapWorkspace() {
-  return (bootstrapping ??= bootstrapWorkspaceImpl().finally(() => {
+export function openDraftMetadata(id: string) {
+  return drafts.get(id)?.meta;
+}
+export function bootstrapWorkspace(tabIds: string[] = []) {
+  return (bootstrapping ??= bootstrapWorkspaceImpl(tabIds).finally(() => {
     bootstrapping = undefined;
   }));
 }
-async function bootstrapWorkspaceImpl() {
+async function bootstrapWorkspaceImpl(tabIds: string[]) {
   if (activeDraft && drafts.has(activeDraft)) return loadWorkspaceDocument(activeDraft);
   const db = await database(),
     active = await request<string | undefined>(
       db.transaction('preferences').objectStore('preferences').get('activeDocument'),
     );
   const { documents } = await listWorkspace();
+  // Recreate only still-open blank tabs with unsent content, without adding them to the library.
+  for (const id of tabIds) {
+    if (documents.some((d) => d.id === id)) continue;
+    if (!(await hasAssistantDraft(id)) && !(await loadFormulaDraft(formulaDraftKey(id)))) continue;
+    if (!(await request(db.transaction('documents').objectStore('documents').getKey(id)))) {
+      await saveWorkspaceDocument(
+        id,
+        newNotebook(),
+        defaultView,
+        undefined,
+        undefined,
+        undefined,
+        false,
+      );
+    }
+  }
   if (documents.length)
     return loadWorkspaceDocument(documents.find((d) => d.id === active)?.id ?? documents[0].id);
-  const legacy = await restore(),
-    id = uid();
+  const legacy = await restore();
+  const firstDraft = drafts.keys().next().value;
+  if (!legacy && firstDraft) return loadWorkspaceDocument(firstDraft);
+  const id = uid();
   await saveWorkspaceDocument(id, legacy ?? newNotebook());
   return loadWorkspaceDocument(id);
 }
@@ -461,11 +484,12 @@ export async function deleteWorkspaceDocument(id: string) {
   }
   await done;
   if (saved?.id === id) saved = undefined;
-  for (const documentId of removing) await deleteFormulaDrafts(documentId);
+  for (const documentId of removing)
+    await Promise.all([deleteFormulaDrafts(documentId), deleteAssistantDrafts(documentId)]);
   await (await import('./batchWorkspace')).deleteBatchManifest(id);
 }
 export async function discardWorkspaceDraft(id: string) {
   if (!drafts.delete(id)) return;
   if (activeDraft === id) activeDraft = undefined;
-  await deleteFormulaDrafts(id);
+  await Promise.all([deleteFormulaDrafts(id), deleteAssistantDrafts(id)]);
 }

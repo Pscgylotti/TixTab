@@ -454,6 +454,9 @@
   z-index: 110;
   max-height: calc(100dvh - 16px);
 }
+.blank-page-dialog > footer {
+  justify-content: flex-start;
+}
 .blank-page-dialog > header {
   padding: 7px 10px;
 }

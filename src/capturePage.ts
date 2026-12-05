@@ -13,12 +13,29 @@ export interface PageRegion {
   width: number;
   height: number;
 }
-export async function capturePage(
+interface CaptureOptions {
+  scale?: number;
+  night?: boolean;
+  ink?: boolean;
+  signal?: AbortSignal;
+}
+export function capturePage(
   page: Page,
   pdf: PDFDocumentProxy | null,
   region: PageRegion,
-  options: { scale?: number; night?: boolean; ink?: boolean } = {},
+  options: CaptureOptions = {},
 ) {
+  return withCapturedPage(page, pdf, region, options, (canvas) => canvas.toDataURL('image/png'));
+}
+/** The caller consumes the rendered canvas before its backing store is released. */
+export async function withCapturedPage<T>(
+  page: Page,
+  pdf: PDFDocumentProxy | null,
+  region: PageRegion,
+  options: CaptureOptions,
+  consume: (canvas: HTMLCanvasElement) => T,
+): Promise<T> {
+  options.signal?.throwIfAborted();
   const { width, height, scale } = recognitionImageSize(
       region.width,
       region.height,
@@ -33,11 +50,19 @@ export async function capturePage(
     ctx.fillRect(0, 0, c.width, c.height);
     if (pdf && page.sourceIndex !== null) {
       const p = await pdf.getPage(page.sourceIndex + 1);
-      await p.render({
+      options.signal?.throwIfAborted();
+      const task = p.render({
         canvas: c,
         viewport: p.getViewport({ scale }),
         transform: [1, 0, 0, 1, -region.x * scale, -region.y * scale],
-      }).promise;
+      });
+      const abort = () => task.cancel();
+      options.signal?.addEventListener('abort', abort, { once: true });
+      try {
+        await task.promise;
+      } finally {
+        options.signal?.removeEventListener('abort', abort);
+      }
       if (options.night) {
         const transform = [...p.getViewport({ scale }).transform];
         transform[4] -= region.x * scale;
@@ -50,6 +75,7 @@ export async function capturePage(
     ctx.setTransform(scale, 0, 0, scale, -region.x * scale, -region.y * scale);
     if (page.sourceIndex === null) drawPaperPattern(ctx, page, region);
     for (const image of pageLayers(page).flatMap((i) => (i ? groupLeaves(i) : [i]))) {
+      options.signal?.throwIfAborted();
       if (!image) {
         if (options.ink === false) continue;
         ctx.filter = options.night ? 'invert(0.9) hue-rotate(180deg)' : 'none';
@@ -91,7 +117,8 @@ export async function capturePage(
       drawPlacedImage(ctx, i, image);
       ctx.filter = 'none';
     }
-    return c.toDataURL('image/png');
+    options.signal?.throwIfAborted();
+    return consume(c);
   } finally {
     c.width = c.height = 1;
   }

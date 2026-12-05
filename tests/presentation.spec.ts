@@ -129,6 +129,19 @@ for (const mode of ['single', 'continuous', 'dual'] as const) {
     await expect(display).toBeVisible();
     await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(true);
     await expect(page.locator('#root')).toHaveAttribute('inert', '');
+    // Use synthetic keys so this checks renderer cancellation without closing the browser.
+    expect(
+      await display.evaluate((el) => {
+        const close = new KeyboardEvent('keydown', {
+          key: 'F4',
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        el.dispatchEvent(close);
+        return close.defaultPrevented;
+      }),
+    ).toBe(false);
     await expect(enter).toBeHidden();
     expect(await display.boundingBox()).toEqual({ x: 0, y: 0, width: 1440, height: 960 });
     await expect(display.locator('.pdf-layer,.reading-pdf').first()).toBeVisible();
@@ -330,4 +343,98 @@ test('presentation preserves an existing window fullscreen and exits on touch do
   await page.keyboard.press('Escape');
   await expect(page.locator('.presentation-view')).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).__fullscreenWrites)).toEqual([true, false]);
+});
+
+test('fullscreen keep-awake defaults on, syncs to desktop, persists opt-out and is translated', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as any).__awakeWrites = [];
+    (window as any).surfaceDesktop = {
+      onFullscreen: () => () => {},
+      setFullscreenKeepAwake: async (enabled: boolean) => {
+        (window as any).__awakeWrites.push(enabled);
+        return enabled;
+      },
+    };
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  const setting = page.getByRole('checkbox', { name: '全屏时保持屏幕唤醒', exact: true });
+  await expect(setting).toBeChecked();
+  await expect.poll(() => page.evaluate(() => (window as any).__awakeWrites.at(-1))).toBe(true);
+  await setting.uncheck();
+  await expect.poll(() => page.evaluate(() => (window as any).__awakeWrites.at(-1))).toBe(false);
+  await page.reload();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await expect(setting).not.toBeChecked();
+  await expect.poll(() => page.evaluate(() => (window as any).__awakeWrites.at(-1))).toBe(false);
+  await page.getByLabel('界面语言 / Interface language').selectOption('en');
+  const english = page.getByRole('checkbox', {
+    name: 'Keep screen awake in fullscreen',
+    exact: true,
+  });
+  await expect(english).not.toBeChecked();
+  await english.check();
+  await expect.poll(() => page.evaluate(() => (window as any).__awakeWrites.at(-1))).toBe(true);
+  await page.reload();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(english).toBeChecked();
+});
+
+test('browser fullscreen wake locks are released on exit, including a late request', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const state = ((window as any).__wakeLocks = {
+      requested: 0,
+      released: 0,
+      delayed: false,
+      resolve: null as null | (() => void),
+    });
+    Object.defineProperty(navigator, 'wakeLock', {
+      configurable: true,
+      value: {
+        request: async () => {
+          state.requested++;
+          if (state.delayed)
+            await new Promise<void>((resolve) => {
+              state.resolve = resolve;
+            });
+          const lock = new EventTarget();
+          return Object.assign(lock, {
+            release: async () => {
+              state.released++;
+              lock.dispatchEvent(new Event('release'));
+            },
+          });
+        },
+      },
+    });
+  });
+  await page.goto('/');
+  const enter = page.getByRole('button', { name: '展示全屏', exact: true });
+  await expect(enter).toBeEnabled();
+  expect(await page.evaluate(() => (window as any).__wakeLocks.requested)).toBe(0);
+  await enter.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__wakeLocks.requested)).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.presentation-view')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => (window as any).__wakeLocks.released)).toBe(1);
+  await page.evaluate(() => ((window as any).__wakeLocks.delayed = true));
+  await enter.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__wakeLocks.requested)).toBe(2);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.presentation-view')).toHaveCount(0);
+  await page.evaluate(() => (window as any).__wakeLocks.resolve());
+  await expect.poll(() => page.evaluate(() => (window as any).__wakeLocks.released)).toBe(2);
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('checkbox', { name: '全屏时保持屏幕唤醒', exact: true }).uncheck();
+  await page
+    .getByRole('dialog', { name: '设置与笔诊断' })
+    .getByRole('button', { name: '关闭', exact: true })
+    .click();
+  await enter.click();
+  await expect(page.locator('.presentation-view')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__wakeLocks.requested)).toBe(2);
 });

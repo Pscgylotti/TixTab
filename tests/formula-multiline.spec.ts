@@ -195,9 +195,9 @@ test('完全收起合并顶部区域，紧凑栏提供更多页面空间并保�
   await page.getByRole('button', { name: '展开底部工具', exact: true }).click();
   for (const width of [560, 960, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
+    const previous = await page.locator('.canvas-container').evaluate((el) => el.clientHeight);
     await page.getByRole('button', { name: '收起顶部区域', exact: true }).click();
     await page.getByRole('button', { name: '收起工具栏', exact: true }).click();
-    const previous = await page.locator('.canvas-container').evaluate((el) => el.clientHeight);
     await page.getByRole('button', { name: '收起底部工具', exact: true }).click();
     await expect(page.locator('.app-shell')).toHaveClass(/chrome-minimal/);
     expect(
@@ -208,7 +208,11 @@ test('完全收起合并顶部区域，紧凑栏提供更多页面空间并保�
     await page.getByRole('button', { name: '下一页', exact: true }).scrollIntoViewIfNeeded();
     await page.getByRole('button', { name: '公式', exact: true }).scrollIntoViewIfNeeded();
     await page.getByRole('button', { name: '公式', exact: true }).click();
-    await page.getByRole('button', { name: '关闭', exact: true }).click();
+    await expect(page.getByLabel('LaTeX · 可直接修改')).toBeEnabled();
+    await page
+      .getByRole('dialog', { name: '手写公式' })
+      .getByRole('button', { name: '关闭', exact: true })
+      .click();
     await page.getByRole('button', { name: '展开顶部区域', exact: true }).click();
     await page.getByRole('button', { name: '展开工具栏', exact: true }).click();
     await page.getByRole('button', { name: '展开底部工具', exact: true }).click();

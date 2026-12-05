@@ -6,6 +6,10 @@
 .text-markdown > :first-child {
   margin-top: 0;
 }
+.text-markdown .katex-display > .katex > .katex-html {
+  display: inline-block;
+  white-space: nowrap;
+}
 .text-markdown > :last-child {
   margin-bottom: 0;
 }

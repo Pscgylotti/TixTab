@@ -872,7 +872,7 @@ test('非等比 PDF 文本高亮和双击落点对齐，复制可用，远程翻
     .toBe('alpha bravo charlie');
   await page
     .getByRole('dialog', { name: '划词工具' })
-    .getByRole('button', { name: '翻译', exact: true })
+    .getByRole('button', { name: '翻译设置', exact: true })
     .click();
   await page.getByRole('button', { name: '翻译后端设置' }).click();
   await page.getByLabel('翻译后端类型').selectOption('google');
@@ -927,7 +927,7 @@ test('排版换行合并后发送翻译，同一跨行句子本地翻译一致',
   });
   await page
     .getByRole('dialog', { name: '划词工具' })
-    .getByRole('button', { name: '翻译', exact: true })
+    .getByRole('button', { name: '翻译设置', exact: true })
     .click();
   await page.getByRole('button', { name: '翻译后端设置' }).click();
   await page.getByLabel('翻译后端类型').selectOption('web');

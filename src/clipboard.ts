@@ -32,29 +32,29 @@ export async function copyImage(data: string) {
   rememberClipboard({ text: '', html: '', image: data });
 }
 
-export async function copyText(text: string) {
+export async function copyText(text: string, owner = document) {
   try {
-    await navigator.clipboard.writeText(text);
+    await owner.defaultView!.navigator.clipboard.writeText(text);
     rememberClipboard({ text, html: '', image: '' });
     return;
   } catch {
     /* Older desktop sessions may deny clipboard permissions. */
   }
-  const selection = window.getSelection(),
+  const selection = owner.getSelection(),
     ranges = selection
       ? Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i).cloneRange())
       : [];
-  const active = document.activeElement as HTMLElement | null,
-    field = document.createElement('textarea');
+  const active = owner.activeElement as HTMLElement | null,
+    field = owner.createElement('textarea');
   field.value = text;
   field.readOnly = true;
   field.style.cssText =
     'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
-  document.body.appendChild(field);
+  owner.body.appendChild(field);
   field.select();
   field.setSelectionRange(0, text.length);
   try {
-    if (!document.execCommand('copy')) throw new Error('剪贴板不可用');
+    if (!owner.execCommand('copy')) throw new Error('剪贴板不可用');
     rememberClipboard({ text, html: '', image: '' });
   } finally {
     field.remove();

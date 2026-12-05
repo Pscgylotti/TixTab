@@ -18,7 +18,7 @@ import type { PDFDocumentProxy } from './pdfTypes';
 import { PenLine } from 'lucide-react';
 import { PanZoomPointers } from './gestures';
 import { useDeferredZoom } from './useDeferredZoom';
-import PageEditor from './PageEditor';
+import PageEditor, { clipsForeground } from './PageEditor';
 import type { PenDiagnostic } from './PdfSurface';
 import PdfDetailLayer from './PdfDetailLayer';
 import NativePdfPreview from './NativePdfPreview';
@@ -57,6 +57,7 @@ const ReadingPage = memo(function ReadingPage({
   width,
 
   top,
+  panKey,
   viewport,
 }: {
   page: Page;
@@ -76,6 +77,7 @@ const ReadingPage = memo(function ReadingPage({
   width: number;
 
   top?: number;
+  panKey: string;
   viewport: RefObject<HTMLElement | null>;
 }) {
   useLocale();
@@ -90,6 +92,8 @@ const ReadingPage = memo(function ReadingPage({
     display.current?.retainPreview();
   }, [width]);
   const scale = width / page.width;
+  // Free panning moves the page with a transform, without a scroll or resize event.
+  const viewKey = `${top}:${scale}:${panKey}`;
   const [settledWidth, setSettledWidth] = useState(width);
   const renderScale = pageRenderScale(
     settledWidth / page.width,
@@ -210,7 +214,7 @@ const ReadingPage = memo(function ReadingPage({
             )}
 
             viewport={viewport}
-            viewKey={top}
+            viewKey={viewKey}
           />
           {visible && (
             <>
@@ -230,7 +234,7 @@ const ReadingPage = memo(function ReadingPage({
                 active={active}
                 onActivate={() => onActivate(page.id)}
                 reading
-                viewKey={`${top}:${scale}`}
+                viewKey={clipsForeground(page, true) ? viewKey : undefined}
               />
             </>
           )}
@@ -759,6 +763,7 @@ export default function ReadingView({
 
             width={page.width * zoom}
             top={mode === 'continuous' ? pageInset + layout.offsets[start + i] : undefined}
+            panKey={freeView ? `${freeOffset.x}:${freeOffset.y}` : ''}
             onEdit={onEdit}
             viewport={root}
           />

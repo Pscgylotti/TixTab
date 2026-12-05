@@ -95,6 +95,8 @@ test('one folder tab lazily reads PDFs, restores edits, searches/jumps and expor
   await expect(page.getByRole('tab')).toHaveCount(1);
   await expect(page.getByRole('tab', { name: 'Paper folder', exact: true })).toBeVisible();
   expect(await page.evaluate(() => (window as any).__batchReads)).toEqual(['a']);
+  await expect(page.locator('.reading-continuous')).toBeVisible();
+  await page.getByRole('button', { name: '单页标注', exact: true }).click();
   await edit(page);
   await page.getByRole('button', { name: '连续页面预览', exact: true }).click();
   await panel.getByRole('button', { name: '下一份 PDF', exact: true }).click();

@@ -337,7 +337,7 @@
 }
 .workspace-document .workspace-open {
   min-height: 116px;
-  padding: 14px 176px 42px 104px;
+  padding: 14px 200px 42px 104px;
   align-items: center;
   border-radius: inherit;
 }
@@ -372,10 +372,13 @@
   right: 8px;
   bottom: auto;
   margin: 0;
-  width: max-content;
-  min-width: 112px;
-  max-width: 160px;
-  padding: 4px 32px 4px 12px;
+  width: 179.2px;
+  min-width: 179.2px;
+  max-width: 256px;
+  padding: 4px 36px 4px 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   min-height: 28px;
 }
 .workspace-open strong {
@@ -383,11 +386,11 @@
 }
 @media (max-width: 650px) {
   .workspace-document .workspace-open {
-    padding-right: 150px;
+    padding-right: 200px;
     padding-left: 100px;
   }
   .workspace-manager .workspace-document-actions select {
-    max-width: 132px;
+    max-width: 211.2px;
   }
 }
 

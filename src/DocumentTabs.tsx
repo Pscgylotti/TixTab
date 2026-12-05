@@ -20,6 +20,32 @@ type Contact = {
   mode: 'pending' | 'pan' | 'drag';
   slot: number;
 };
+function tabWorkArea(tabs: HTMLElement) {
+  const { x, y, width, height, bottom } = tabs.getBoundingClientRect();
+  const bars = tabs
+    .closest('.app-shell')
+    ?.querySelectorAll<HTMLElement>('.workspace-heading, #drawing-toolbar:not([hidden])');
+  return {
+    x,
+    y,
+    width,
+    height,
+    workBottom: Math.max(
+      bottom,
+      ...Array.from(bars ?? [], (el) => el.getBoundingClientRect().bottom),
+    ),
+  };
+}
+function insideWorkArea(region: ReturnType<typeof tabWorkArea>, event: ReactPointerEvent) {
+  // screenY stays in screen coordinates across renderer zoom levels, including when
+  // the captured pointer moves into the native title bar above clientY zero.
+  return (
+    event.clientX >= region.x &&
+    event.clientX < region.x + region.width &&
+    (event.clientY >= 0 || event.screenY >= window.screenY) &&
+    event.clientY < region.workBottom
+  );
+}
 export default function DocumentTabs({
   tabs,
   activeId,
@@ -28,6 +54,8 @@ export default function DocumentTabs({
   onClose,
   onReorder,
   onReveal,
+  projectForExport,
+  onDragError,
   children,
 }: {
   tabs: DocumentTab[];
@@ -37,6 +65,8 @@ export default function DocumentTabs({
   onClose: (id: string, mode: CloseTabsMode) => void;
   onReorder: (id: string, slot: number) => void;
   onReveal?: (id: string) => void;
+  projectForExport: (id: string) => Promise<{ name: string; data: string }>;
+  onDragError: () => void;
   children: ReactNode;
 }) {
   useLocale();
@@ -83,8 +113,7 @@ export default function DocumentTabs({
     window.addEventListener('keydown', key, true);
     document.addEventListener('visibilitychange', hidden);
     return () => {
-      clearTimeout(timer.current);
-      cancelAnimationFrame(frame.current);
+      cleanup();
       window.removeEventListener('blur', cancel);
       window.removeEventListener('keydown', key, true);
       document.removeEventListener('visibilitychange', hidden);
@@ -134,8 +163,14 @@ export default function DocumentTabs({
     }
   };
   const down = (event: ReactPointerEvent<HTMLButtonElement>, id: string) => {
-    if (disabled || event.button !== 0) return;
+    if (
+      disabled ||
+      event.button !== 0 ||
+      document.documentElement.hasAttribute('data-project-drag')
+    )
+      return;
     cleanup();
+    suppress.current = 0;
     setMenu(null);
     const c: Contact = {
       pointerId: event.pointerId,
@@ -158,10 +193,47 @@ export default function DocumentTabs({
       showMenu(id, button);
     }, 450);
   };
+  const startExport = async (c: Contact, region: ReturnType<typeof tabWorkArea>) => {
+    const bridge = window.surfaceDesktop?.projectDrag;
+    if (!bridge) return;
+    // A return to the toolbar cancels before pointerup. Only a fresh press
+    // should activate a tab, however long this button stays down.
+    suppress.current = Infinity;
+    cleanup();
+    setMenu(null);
+    // Hand off before serializing the project. The main process owns the
+    // gesture while the editor HWND is hidden, including cancellation.
+    document.documentElement.dataset.projectDrag = 'true';
+    let token: string | undefined;
+    try {
+      const opened = await bridge.begin(region);
+      token = opened.token;
+      if (!opened.ok) onDragError();
+      if (!token) return;
+      const project = await projectForExport(c.id);
+      if (!(await bridge.drop(token, project.name, project.data)).ok) onDragError();
+    } catch {
+      onDragError();
+    } finally {
+      delete document.documentElement.dataset.projectDrag;
+      if (token) void bridge.release(token).catch(() => {});
+    }
+  };
   const move = (event: ReactPointerEvent) => {
     const c = contact.current;
     if (!c || c.pointerId !== event.pointerId || disabled) return;
     const distance = Math.hypot(event.clientX - c.x, event.clientY - c.y);
+    // A mouse can start reordering before the stationary long-press timer fires.
+    // Keep checking the toolbar boundary throughout that same drag.
+    if ((c.type === 'mouse' || c.held) && window.surfaceDesktop?.projectDrag && root.current) {
+      const area = tabWorkArea(root.current);
+      const inside = insideWorkArea(area, event);
+      if (!inside && distance > 8) {
+        event.preventDefault();
+        void startExport(c, area);
+        return;
+      }
+    }
     if (c.mode === 'pending' && distance > 8) {
       clearTimeout(timer.current);
       c.mode = c.type === 'mouse' || c.held ? 'drag' : 'pan';
@@ -187,7 +259,13 @@ export default function DocumentTabs({
     if (!c || c.pointerId !== event.pointerId) return;
     if (c.held || c.mode !== 'pending') suppress.current = performance.now() + 700;
     cleanup();
-    if (!cancelled && c.mode === 'drag' && !current.current.disabled)
+    if (
+      !cancelled &&
+      c.mode === 'drag' &&
+      !current.current.disabled &&
+      root.current &&
+      insideWorkArea(tabWorkArea(root.current), event)
+    )
       current.current.onReorder(c.id, c.slot);
   };
   const anchorTab = menu ? tabs.find((tab) => tab.id === menu.id) : undefined;
@@ -225,8 +303,8 @@ export default function DocumentTabs({
               draggable={false}
               data-tab-button={tab.id}
               onPointerDown={(e) => down(e, tab.id)}
-              onClick={() => {
-                if (performance.now() > suppress.current) onSelect(tab.id);
+              onClick={(e) => {
+                if (e.detail === 0 || performance.now() > suppress.current) onSelect(tab.id);
               }}
               onContextMenu={(e) => {
                 e.preventDefault();

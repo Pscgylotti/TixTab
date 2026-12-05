@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import ScratchLiveInk from './ScratchLiveInk';
 import ScratchPanel from './ScratchPanel';
 import ScratchSurface from './ScratchSurface';
@@ -119,8 +120,10 @@ import {
 import { decodeProject, download, encodeProject } from './storage';
 import {
   bootstrapWorkspace,
+  openDraftMetadata,
   captureWorkspaceView,
   defaultView,
+  defaultPdfView,
   deleteWorkspaceDocument,
   discardWorkspaceDraft,
   listWorkspace,
@@ -137,7 +140,8 @@ import PageList from './PageList';
 import PageJump from './PageJump';
 import SidebarResizer from './SidebarResizer';
 import { useDocumentNavigation } from './DocumentNavigator';
-import { duplicateNotebookPage } from './duplicatePage';
+import { duplicateNotebookPages } from './duplicatePage';
+import { pageActionIndices, moveSelectedPages, pageNumberRanges } from './pageSelection';
 import { copyNotebookPages, pasteNotebookPage } from './pageTransfer';
 import {
   storeCopiedPage,
@@ -163,6 +167,7 @@ import { historyTarget, historyViewportIndex } from './historyNavigation';
 import { scoreViewportIndex } from './musicTransport';
 import { trimSourceHistory } from './sourceHistory';
 import { applyNativeDrafts } from './nativePdfDrafts';
+import FeatureBoundary from './FeatureBoundary';
 import { editPdfObjects as runPdfObjectEdits } from './pdfObjectsClient';
 import { pdfEditErrors } from './pdfNativeTypes';
 import AppContexts from './AppContexts';
@@ -202,6 +207,11 @@ import ReadingView from './ReadingView';
 import SelectionFlyout, { type SelectionInfo } from './SelectionFlyout';
 import { useWritingHand, setWritingHand, useTouchMode, setTouchMode } from './inputPreferences';
 import { installTouchMode } from './touchMode';
+import {
+  installFullscreenKeepAwake,
+  setFullscreenKeepAwake,
+  useFullscreenKeepAwake,
+} from './fullscreenPreferences';
 import type { WritingHand } from './selectionPlacement';
 import { inkTools as tools } from './inkTools';
 import PenToolWheel from './PenToolWheel';
@@ -260,6 +270,8 @@ export default function App() {
   const writingHand = useWritingHand();
   const touchMode = useTouchMode();
   useEffect(installTouchMode, []);
+  const fullscreenKeepAwake = useFullscreenKeepAwake();
+  useEffect(() => installFullscreenKeepAwake(fullscreenKeepAwake), [fullscreenKeepAwake]);
   const appearance = useAppearance();
   useEffect(() => {
     void (window.surfaceDesktop?.clipboardShelf || browserShelf).run(
@@ -267,8 +279,11 @@ export default function App() {
       appearance.memoryMode === 'minimal',
     );
   }, [appearance.memoryMode]);
-  const [blankPageAnchor, setBlankPageAnchor] = useState<DOMRect | null>(null);
-  const [pageQuickAnchor, setPageQuickAnchor] = useState<DOMRect | null>(null);
+  const [blankPageAnchor, setBlankPageAnchor] = useState<{
+    anchor: DOMRect;
+    afterId: string;
+  } | null>(null);
+  const [pageQuickAnchor, setPageQuickAnchor] = useState<HTMLElement | null>(null);
   const [presentation, setPresentation] = useState<{
     fullscreen: Promise<() => Promise<void>>;
     view: WorkspaceView;
@@ -281,7 +296,7 @@ export default function App() {
     x: innerWidth / 2,
     y: innerHeight / 2,
   }));
-  const [pageDelete, setPageDelete] = useState<{ id: string; anchor: DOMRect } | null>(null);
+  const [pageDelete, setPageDelete] = useState<{ ids: string[]; anchor: DOMRect } | null>(null);
   const [pageSelectionMode, setPageSelectionMode] = useState(false);
   const [selectedPageIds, setSelectedPageIds] = useState<string[]>([]);
   const [pageSelectionVersion, setPageSelectionVersion] = useState(0);
@@ -496,9 +511,11 @@ export default function App() {
     [],
   );
   useEffect(() => () => bitmapDocumentRef.current?.release(), []);
-  const [pageOperation, setPageOperation] = useState<{ action: PageAction; index: number } | null>(
-    null,
-  );
+  const [pageOperation, setPageOperation] = useState<{
+    action: PageAction;
+    index: number;
+    selectedIds?: string[];
+  } | null>(null);
   const capture = async (pageId: string | null, region: PageRegion) => {
     setCapturing(false);
     setRecognizingCapture(false);
@@ -758,11 +775,12 @@ export default function App() {
   const restoredView = useRef(false);
   useEffect(() => {
     let dead = false;
-    void bootstrapWorkspace()
+    const tabIds = savedTabs();
+    void bootstrapWorkspace(tabIds)
       .then(async ({ meta, notebook: n }) => {
         const entries = (await listWorkspace()).documents;
-        const restoredTabs = savedTabs()
-          .map((id) => entries.find((d) => d.id === id))
+        const restoredTabs = tabIds
+          .map((id) => entries.find((d) => d.id === id) ?? openDraftMetadata(id))
           .filter((d): d is typeof meta => !!d)
           .map((d) => ({ id: d.id, name: d.name, hasPdf: d.hasPdf }));
         if (!restoredTabs.some((t) => t.id === meta.id))
@@ -1352,7 +1370,12 @@ export default function App() {
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
       if (
-        (e.target as HTMLElement).closest('input, textarea, select, [contenteditable="true"]') ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        (e.target instanceof Element &&
+          e.target.closest(
+            'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], .chat-panel',
+          )) ||
         document.querySelector('[aria-modal="true"]') ||
         dialog ||
         ocrImage ||
@@ -1494,8 +1517,8 @@ export default function App() {
       try {
         const next = withBatch(imported.notebook, manifest, first);
         await storeBatch(manifest);
-        await persist(next, id, defaultView);
-        activate(id, next, imported.pdf);
+        await persist(next, id, defaultPdfView);
+        activate(id, next, imported.pdf, defaultPdfView);
         setWorkspaceOpen(false);
       } catch (error) {
         void destroyPdf(imported.pdf);
@@ -1712,12 +1735,17 @@ export default function App() {
       setNotebook(current.current);
     }
   };
-  const exportDocument = async (id: string) => {
+  const projectForExport = async (id: string) => {
+    if (id !== activeRef.current) await saveQueue.current.catch(() => {});
     const n =
       id === activeRef.current
         ? current.current
         : (await loadWorkspaceDocument(id, false)).notebook;
-    download(encodeProject(n), `${n.name}.tixtab`, 'application/json');
+    return { name: n.name, data: encodeProject(n) };
+  };
+  const exportDocument = async (id: string) => {
+    const project = await projectForExport(id);
+    download(project.data, `${project.name}.tixtab`, 'application/json');
   };
   const revealDocument = async (id: string) => {
     try {
@@ -1767,7 +1795,8 @@ export default function App() {
       let doc: PDFDocumentProxy | null = null;
       try {
         let next: Notebook;
-        if (/\.pdf$/i.test(f.name)) {
+        const isPdfFile = /\.pdf$/i.test(f.name);
+        if (isPdfFile) {
           const bytes = new Uint8Array(await f.arrayBuffer());
           if (externalPath) {
             const matches = await findWorkspacePdfProjects(
@@ -1806,8 +1835,9 @@ export default function App() {
             throw new Error(tr('工程的页面索引无效'));
         }
         const id = starterId || uid();
-        await persist(next, id, defaultView);
-        activate(id, next, doc);
+        const view = isPdfFile ? defaultPdfView : defaultView;
+        await persist(next, id, view);
+        activate(id, next, doc, view);
         starterId = null;
         doc = null;
       } catch (e) {
@@ -1876,8 +1906,8 @@ export default function App() {
       const next = { ...imported.notebook, zotero: source, sourcePath: attachment.path },
         id = isEmptyStarterNotebook(current.current) ? activeRef.current : uid();
       try {
-        await persist(next, id, defaultView);
-        activate(id, next, imported.pdf);
+        await persist(next, id, defaultPdfView);
+        activate(id, next, imported.pdf, defaultPdfView);
       } catch (e) {
         void destroyPdf(imported.pdf);
         throw e;
@@ -2139,7 +2169,14 @@ export default function App() {
   ]);
   useEffect(() => {
     let depth = 0;
-    const isFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files');
+    const isFiles = (e: DragEvent) => {
+      if (document.documentElement.hasAttribute('data-project-drag')) {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+        return false;
+      }
+      return e.dataTransfer?.types.includes('Files');
+    };
     const enter = (e: DragEvent) => {
       if (isFiles(e)) {
         e.preventDefault();
@@ -2214,14 +2251,29 @@ export default function App() {
         ),
       );
   }, [activeId, notebook.name, notebook.batch?.title]);
+  const sidebarTargets = (anchor?: number) =>
+    pageActionIndices(
+      current.current.pages.map((p) => p.id),
+      selectedPageIds,
+      pageSelectionMode,
+      anchor ?? (pageSelectionMode ? undefined : index),
+    );
+  const sidebarIndices = sidebarTargets();
+  const sidebarInsertionIndex = sidebarIndices.at(-1) ?? index;
   const addPage = (event: { currentTarget: HTMLElement }) =>
-    setBlankPageAnchor(event.currentTarget.getBoundingClientRect());
+    setBlankPageAnchor({
+      anchor: event.currentTarget.getBoundingClientRect(),
+      afterId: notebook.pages[sidebarInsertionIndex].id,
+    });
   useEffect(() => setPageQuickAnchor(null), [activeId, index]);
   const insertBlankPage = (paper: Page['paper'], paperColor: string) => {
     const n = current.current,
-      p = { ...blankPage(page.width, page.height), paper, paperColor };
-    commit({ ...n, pages: [...n.pages.slice(0, index + 1), p, ...n.pages.slice(index + 1)] });
-    setIndex(index + 1);
+      at = n.pages.findIndex((p) => p.id === blankPageAnchor?.afterId);
+    if (at < 0) return;
+    const target = n.pages[at],
+      p = { ...blankPage(target.width, target.height), paper, paperColor };
+    commit({ ...n, pages: [...n.pages.slice(0, at + 1), p, ...n.pages.slice(at + 1)] });
+    setIndex(at + 1);
     setBlankPageAnchor(null);
   };
   const movePage = (from: number, to: number) => {
@@ -2232,6 +2284,32 @@ export default function App() {
     pages.splice(to, 0, moving);
     commit({ ...current.current, pages });
     setIndex(pages.findIndex((p) => p.id === activeId));
+  };
+  const moveSidebarPages = (from: number, to: number) => {
+    if (!pageSelectionMode) return movePage(from, to);
+    if (busy || operation.current) return;
+    const n = current.current,
+      active = n.pages[index]?.id;
+    const ids = sidebarTargets(from).map((i) => n.pages[i].id);
+    const pages = moveSelectedPages(n.pages, ids, to < from ? -1 : 1);
+    if (pages.every((p, i) => p === n.pages[i])) return;
+    commit({ ...n, pages });
+    setIndex(
+      Math.max(
+        0,
+        pages.findIndex((p) => p.id === active),
+      ),
+    );
+  };
+  const requestPageDelete = (indices: number[], anchor: DOMRect) => {
+    if (
+      busy ||
+      operation.current ||
+      !indices.length ||
+      indices.length >= current.current.pages.length
+    )
+      return;
+    setPageDelete({ ids: indices.map((i) => current.current.pages[i].id), anchor });
   };
   const pageTransferFailure = (error: unknown) => {
     if (error instanceof Error && error.name === 'AbortError') return;
@@ -2295,6 +2373,9 @@ export default function App() {
   useEffect(() => {
     setPageSelectionMode(false);
     setSelectedPageIds([]);
+    setPageDelete(null);
+    setPageOperation(null);
+    setBlankPageAnchor(null);
   }, [activeId, notebook.batch?.itemId]);
   useEffect(() => {
     if (navigation.mode !== 'pages') {
@@ -2308,16 +2389,22 @@ export default function App() {
       ids.every((id) => valid.has(id)) ? ids : ids.filter((id) => valid.has(id)),
     );
   }, [notebook.pages]);
-  const duplicatePage = (at: number) =>
+  const duplicatePages = (indices: number[], selectCopies = false) => {
+    if (!indices.length) return;
     reportOperation(() =>
       documentOperation(async () => {
         const before = current.current;
-        const next = await duplicateNotebookPage(before, at);
+        const next = await duplicateNotebookPages(before, indices);
         if (current.current !== before) throw new Error(tr('文档已改变，请重试复制页面'));
         commit(next);
-        setIndex(at + 1);
+        const after = Math.max(...indices) + 1;
+        setIndex(after);
+        if (selectCopies)
+          choosePages(next.pages.slice(after, after + indices.length).map((p) => p.id));
       }),
     );
+  };
+  const duplicatePage = (at: number) => duplicatePages([at]);
   const insertImage = (
     data: string,
     w: number,
@@ -2331,7 +2418,22 @@ export default function App() {
     const width = Math.min(w / 2, editingPage.width * 0.8, (editingPage.height * 0.65 * w) / h),
       height = (h * width) / w;
     const image = editingImage
-      ? { ...editingImage, data, displayData, scene, latex, macros }
+      ? {
+          ...editingImage,
+          data,
+          displayData,
+          scene,
+          latex,
+          macros,
+          ...(kind === 'formula'
+            ? {
+                width,
+                height,
+                x: Math.max(0, Math.min(editingPage.width - width, editingImage.x)),
+                y: Math.max(0, Math.min(editingPage.height - height, editingImage.y)),
+              }
+            : {}),
+        }
       : {
           id: uid(),
           data,
@@ -2762,7 +2864,7 @@ export default function App() {
             <button
               disabled={busy || notebook.pages.length <= 1}
               onClick={() => {
-                setPageDelete({ id: page.id, anchor: pageQuickAnchor });
+                setPageDelete({ ids: [page.id], anchor: pageQuickAnchor.getBoundingClientRect() });
                 setPageQuickAnchor(null);
               }}
             >
@@ -2802,7 +2904,10 @@ export default function App() {
             <button
               disabled={busy}
               onClick={() => {
-                setBlankPageAnchor(pageQuickAnchor);
+                setBlankPageAnchor({
+                  anchor: pageQuickAnchor.getBoundingClientRect(),
+                  afterId: page.id,
+                });
                 setPageQuickAnchor(null);
               }}
             >
@@ -2814,9 +2919,11 @@ export default function App() {
       )}
       {blankPageAnchor && (
         <BlankPageDialog
-          width={page.width}
-          height={page.height}
-          anchor={blankPageAnchor}
+          width={notebook.pages.find((p) => p.id === blankPageAnchor.afterId)?.width ?? page.width}
+          height={
+            notebook.pages.find((p) => p.id === blankPageAnchor.afterId)?.height ?? page.height
+          }
+          anchor={blankPageAnchor.anchor}
           onClose={() => setBlankPageAnchor(null)}
           onInsert={insertBlankPage}
         />
@@ -2832,26 +2939,48 @@ export default function App() {
         >
           <div className="editing-fields">
             <p>
-              {tr(
-                '删除第 {0} 页及其标注？可通过撤销恢复。',
-                notebook.pages.findIndex((p) => p.id === pageDelete.id) + 1,
-              )}
+              {pageDelete.ids.length > 1
+                ? tr('删除所选 {0} 页及其标注？可通过撤销恢复。', pageDelete.ids.length)
+                : tr(
+                    '删除第 {0} 页及其标注？可通过撤销恢复。',
+                    notebook.pages.findIndex((p) => p.id === pageDelete.ids[0]) + 1,
+                  )}
             </p>
+            {pageDelete.ids.length > 1 && (
+              <p>
+                {tr(
+                  '已选页码：{0}',
+                  pageNumberRanges(
+                    pageActionIndices(
+                      notebook.pages.map((p) => p.id),
+                      pageDelete.ids,
+                      true,
+                    ),
+                  ),
+                )}
+              </p>
+            )}
           </div>
           <footer>
             <button onClick={() => setPageDelete(null)}>{tr('取消')}</button>
             <button
               className="danger"
+              disabled={busy}
               onClick={() => {
+                if (busy || operation.current) return;
                 const n = current.current,
-                  at = n.pages.findIndex((p) => p.id === pageDelete.id);
-                if (n.pages.length > 1 && at >= 0) {
+                  ids = new Set(pageDelete.ids),
+                  at = n.pages.findIndex((p) => ids.has(p.id)),
+                  remaining = n.pages.filter((p) => !ids.has(p.id));
+                if (remaining.length && at >= 0) {
+                  const active = n.pages[index]?.id;
                   commit({
                     ...n,
-                    pages: n.pages.filter((p) => p.id !== pageDelete.id),
-                    bookmarks: n.bookmarks?.filter((b) => b.pageId !== pageDelete.id),
+                    pages: remaining,
+                    bookmarks: n.bookmarks?.filter((b) => !ids.has(b.pageId)),
                   });
-                  setIndex(Math.max(0, at - 1));
+                  const activeIndex = remaining.findIndex((p) => p.id === active);
+                  setIndex(activeIndex >= 0 ? activeIndex : Math.max(0, at - 1));
                 }
                 setPageDelete(null);
               }}
@@ -3041,6 +3170,8 @@ export default function App() {
           activeId={activeId}
           disabled={busy || !ready}
           onSelect={(id) => reportOperation(() => switchDocument(id))}
+          projectForExport={projectForExport}
+          onDragError={() => notify(tr('无法拖出工程文件，请重试。'))}
           onClose={(id, mode) => reportOperation(() => closeTabs(id, mode))}
           onReveal={window.surfaceDesktop?.revealPdf ? (id) => void revealDocument(id) : undefined}
           onReorder={(id, slot) => {
@@ -3143,6 +3274,7 @@ export default function App() {
               {navigation.mode === 'pages' && (
                 <>
                   <PageList
+                    disabled={busy}
                     selectionMode={pageSelectionMode}
                     selectionVersion={pageSelectionVersion}
                     selectedIds={selectedPageIds}
@@ -3156,37 +3288,51 @@ export default function App() {
                     pdf={pdf}
                     index={index}
                     onSelect={(i) => navigation.go(notebook.pages[i].id)}
-                    onMove={movePage}
+                    onMove={moveSidebarPages}
                     onDropOnScratch={scratchMode ? dropPageOnScratch : undefined}
-                    onDuplicate={duplicatePage}
-                    onCopyPage={copyPageToClipboard}
+                    onDuplicate={(at) => duplicatePages(sidebarTargets(at), pageSelectionMode)}
+                    onCopyPage={(at) => copyPagesToClipboard(sidebarTargets(at))}
                     onPastePage={pasteCopiedPage}
                     hasCopiedPage={hasCopiedPage}
                     onClearClipboard={clearPageClipboard}
                     onEditPages={(action, index) => {
                       selectNavigationPage(index);
-                      setPageOperation({ action, index });
+                      setPageOperation({
+                        action,
+                        index,
+                        selectedIds: pageSelectionMode
+                          ? sidebarTargets(index).map((i) => notebook.pages[i].id)
+                          : undefined,
+                      });
                     }}
                     onDelete={(i, anchor) => {
-                      setIndex(i);
-                      setPageDelete({ id: notebook.pages[i].id, anchor });
+                      requestPageDelete(sidebarTargets(i), anchor);
                     }}
                   />
                   <div className="sidebar-page-actions" role="group" aria-label={tr('页面操作')}>
                     <button
                       className="add-page"
                       aria-label={tr('插入空白页')}
-                      title={tr('插入空白页')}
+                      title={tr(
+                        pageSelectionMode && sidebarIndices.length
+                          ? '在最后一个所选页后插入空白页'
+                          : '插入空白页',
+                      )}
                       onClick={addPage}
+                      disabled={busy}
                     >
                       <Plus size={16} />
                     </button>
                     <button
                       className="add-page"
-                      aria-label={tr('复制当前页')}
-                      title={tr('复制当前页')}
-                      onClick={() => duplicatePage(index)}
-                      disabled={busy}
+                      aria-label={tr(pageSelectionMode ? '创建所选页副本' : '复制当前页')}
+                      title={
+                        pageSelectionMode
+                          ? tr('创建所选 {0} 页的副本', sidebarIndices.length)
+                          : tr('复制当前页')
+                      }
+                      onClick={() => duplicatePages(sidebarIndices, pageSelectionMode)}
+                      disabled={busy || !sidebarIndices.length}
                     >
                       <FilePlus2 size={16} />
                     </button>
@@ -3208,22 +3354,36 @@ export default function App() {
                     <button
                       className="add-page"
                       aria-label={tr('粘贴页面')}
-                      title={tr('粘贴页面')}
+                      title={tr(
+                        pageSelectionMode && sidebarIndices.length
+                          ? '粘贴到最后一个所选页后'
+                          : '粘贴页面',
+                      )}
                       disabled={busy || !hasCopiedPage}
-                      onClick={() => pasteCopiedPage(index)}
+                      onClick={() => pasteCopiedPage(sidebarInsertionIndex)}
                     >
                       <ClipboardPaste size={16} />
                     </button>
                     <button
                       className="add-page"
-                      aria-label={tr('删除当前页')}
-                      title={tr('删除当前页')}
-                      disabled={busy || notebook.pages.length <= 1}
+                      aria-label={tr(pageSelectionMode ? '删除所选页面' : '删除当前页')}
+                      title={tr(
+                        sidebarIndices.length === notebook.pages.length
+                          ? '至少保留一页'
+                          : pageSelectionMode
+                            ? '删除所选页面'
+                            : '删除当前页',
+                      )}
+                      disabled={
+                        busy ||
+                        !sidebarIndices.length ||
+                        sidebarIndices.length >= notebook.pages.length
+                      }
                       onClick={(event) =>
-                        setPageDelete({
-                          id: page.id,
-                          anchor: event.currentTarget.getBoundingClientRect(),
-                        })
+                        requestPageDelete(
+                          sidebarIndices,
+                          event.currentTarget.getBoundingClientRect(),
+                        )
                       }
                     >
                       <Trash2 size={16} />
@@ -3447,7 +3607,7 @@ export default function App() {
                   ? {
                       commit: routeScratchInk,
                       preview: (p, s, r) => scratchLive.current?.preview(p, s, r),
-                      sampleErase: (p, from, to, radius, rect) => {
+                      sampleErase: (p, from, to, radius, rect, protectionCss) => {
                         if (!scratchEnabled.current || activeRef.current !== activeId) return;
                         let gesture = scratchErase.current;
                         if (!gesture) {
@@ -3461,7 +3621,7 @@ export default function App() {
                           };
                         }
                         if (gesture.owner === p.id && gesture.documentId === activeRef.current)
-                          gesture.session.sample(p, rect, from, to, radius);
+                          gesture.session.sample(p, rect, from, to, radius, protectionCss);
                       },
                       previewErase: (owner) => {
                         const gesture = scratchErase.current;
@@ -3490,7 +3650,20 @@ export default function App() {
                   : null
               }
             >
-              <div className={`canvas-container${scratchMode ? ' scratch-mode' : ''}`}>
+              <div
+                className={`canvas-container${scratchMode ? ' scratch-mode' : ''}`}
+                tabIndex={-1}
+                onPointerDownCapture={(event) => {
+                  const canvas = event.currentTarget;
+                  if (
+                    canvas.ownerDocument.activeElement?.closest('.chat-panel') &&
+                    !(event.target as Element).closest(
+                      'button, input, textarea, select, a[href], [contenteditable]:not([contenteditable="false"]), [role="textbox"]',
+                    )
+                  )
+                    canvas.focus({ preventScroll: true });
+                }}
+              >
                 {scratchMode && <ScratchLiveInk ref={scratchLive} />}
                 {scratchMode && activeScratch && (
                   <ScratchSurface
@@ -3640,7 +3813,7 @@ export default function App() {
                   title={tr('页面快捷操作')}
                   aria-expanded={!!pageQuickAnchor}
                   onClick={(event) =>
-                    setPageQuickAnchor(event.currentTarget.getBoundingClientRect())
+                    setPageQuickAnchor(pageQuickAnchor ? null : event.currentTarget)
                   }
                 >
                   <Ellipsis size={17} />
@@ -3666,6 +3839,23 @@ export default function App() {
           {chatOpen && (
             <Suspense fallback={null}>
               <ChatPanel
+                notebook={notebook}
+                commitAgent={(base, next) => {
+                  if (
+                    operation.current ||
+                    activeRef.current !== activeId ||
+                    current.current !== base
+                  )
+                    return false;
+                  const readingPage = base.pages[index]?.id;
+                  const at = next.pages.findIndex((p) => p.id === readingPage);
+                  // The next Agent request can arrive as soon as the edit receipt is sent.
+                  flushSync(() => {
+                    commit(next);
+                    setIndex(at >= 0 ? at : Math.min(index, next.pages.length - 1));
+                  });
+                  return true;
+                }}
                 voiceRequest={voiceRequest}
                 voiceSendRequest={voiceSendRequest}
                 viewMode={viewMode}
@@ -3684,7 +3874,7 @@ export default function App() {
                 name={notebook.name}
                 pages={notebook.pages}
                 page={page}
-                pdf={pdf}
+                pdf={notebook.source === renderedSource.current ? pdf : null}
                 index={index}
                 selection={chatSelection?.documentId === activeId ? chatSelection : null}
                 onClose={() => {
@@ -3848,6 +4038,11 @@ export default function App() {
           {ocrImage && !recognizingCapture && (
             <CapturePreview
               image={ocrImage}
+              onInsert={(image) => {
+                if (activeRef.current !== activeId) return;
+                addImages([image], { pageId: page.id });
+                setOcrImage(null);
+              }}
               onClose={() => setOcrImage(null)}
               onOcr={() => setRecognizingCapture(true)}
             />
@@ -3898,6 +4093,11 @@ export default function App() {
           {ocrImage && recognizingCapture && (
             <OcrDialog
               image={ocrImage}
+              onInsert={(image) => {
+                if (activeRef.current !== activeId) return;
+                addImages([image], { pageId: page.id });
+                setOcrImage(null);
+              }}
               onClose={() => setOcrImage(null)}
               onRead={(text) => {
                 setOcrImage(null);
@@ -3960,20 +4160,29 @@ export default function App() {
             />
           )}
           {dialog === 'formula' && (
-            <FormulaDialog
-              key={formulaDraftKey(activeId, editingImage?.id)}
-              draftKey={formulaDraftKey(activeId, editingImage?.id)}
-              initialLatex={editingImage?.latex}
-              initialMacros={editingImage?.macros}
-              editing={!!editingImage}
+            <FeatureBoundary
+              name={tr('手写公式')}
               onClose={() => {
                 setDialog(null);
                 setEditingId(null);
               }}
-              onInsert={(data, w, h, latex, macros) =>
-                insertImage(data, w, h, 'formula', latex, undefined, undefined, macros)
-              }
-            />
+            >
+              <FormulaDialog
+                key={formulaDraftKey(activeId, editingImage?.id)}
+                draftKey={formulaDraftKey(activeId, editingImage?.id)}
+                initialLatex={typeof editingImage?.latex === 'string' ? editingImage.latex : ''}
+                initialMacros={editingImage?.macros}
+                fontSize={editingImage?.formulaFontSize}
+                editing={!!editingImage}
+                onClose={() => {
+                  setDialog(null);
+                  setEditingId(null);
+                }}
+                onInsert={(data, w, h, latex, macros) =>
+                  insertImage(data, w, h, 'formula', latex, undefined, undefined, macros)
+                }
+              />
+            </FeatureBoundary>
           )}
         </Suspense>
         {(dialog === 'help' || dialog === 'settings') && (
@@ -4023,6 +4232,19 @@ export default function App() {
                       </span>
                     </label>
                     <p className="appearance-note">{tr('单指使用当前工具，双指移动与缩放。')}</p>
+                    <label className="appearance-setting">
+                      <span>
+                        <input
+                          type="checkbox"
+                          checked={fullscreenKeepAwake}
+                          onChange={(event) => setFullscreenKeepAwake(event.target.checked)}
+                        />{' '}
+                        {tr('全屏时保持屏幕唤醒')}
+                      </span>
+                    </label>
+                    <p className="appearance-note">
+                      {tr('全屏和展示模式下防止屏幕自动熄灭，退出全屏后恢复系统设置。')}
+                    </p>
                     <label className="appearance-setting">
                       <span>
                         <input
@@ -4284,6 +4506,7 @@ export default function App() {
               pdf={pdf}
               index={pageOperation.index}
               action={pageOperation.action}
+              selectedIds={pageOperation.selectedIds}
               onClose={() => setPageOperation(null)}
               onApply={(next) => {
                 if (current.current !== notebook) {

@@ -11,7 +11,7 @@ import { loadFormulaDraft, saveFormulaDraft, type FormulaDraft } from './formula
 import { deferredFormulaSave } from './deferredSave';
 import { FormulaInk } from './formulaInk';
 import katex from 'katex';
-import { canvasPngDataUrl } from './canvasPng';
+import { formulaSnapshot } from './formulaSnapshot';
 import 'katex/dist/katex.min.css';
 import { drawStroke } from './ink';
 import { uid, isEraser, hitStroke, type Point, type Stroke } from './model';
@@ -31,6 +31,7 @@ export default function FormulaDialog({
   onInsert,
   initialLatex = '',
   initialMacros,
+  fontSize,
   editing = false,
   draftKey,
 }: {
@@ -38,6 +39,7 @@ export default function FormulaDialog({
   onInsert: (data: string, w: number, h: number, latex: string, macros: LatexMacros) => void;
   initialLatex?: string;
   initialMacros?: LatexMacros;
+  fontSize?: number;
   editing?: boolean;
   draftKey: string;
 }) {
@@ -46,6 +48,7 @@ export default function FormulaDialog({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [draftReady, setDraftReady] = useState(false);
   const [draftError, setDraftError] = useState('');
+  const [previewError, setPreviewError] = useState('');
   const draftWritable = useRef(false);
   const canvas = useRef<HTMLCanvasElement>(null),
     result = useRef<HTMLDivElement>(null),
@@ -248,14 +251,21 @@ export default function FormulaDialog({
     redraw();
   }, [drawingHeight, draftReady]);
   useEffect(() => {
-    if (result.current)
+    if (!result.current) return;
+    try {
       katex.render(latex || tr('\\text{\u516C\u5F0F\u9884\u89C8}'), result.current, {
         macros: { ...macros },
-        throwOnError: false,
+        throwOnError: true,
         displayMode: true,
         trust: false,
         maxExpand: 1000,
+        maxSize: 50,
       });
+      setPreviewError('');
+    } catch (error) {
+      result.current.replaceChildren();
+      setPreviewError(error instanceof Error ? error.message.slice(0, 220) : tr('公式预览失败'));
+    }
   }, [latex, macros]);
   const pressureMapper = useRef(getPressureMapper());
   const point = (e: {
@@ -751,7 +761,12 @@ export default function FormulaDialog({
             canUndo={textHistory.current.canUndo}
             canRedo={textHistory.current.canRedo}
           />
-          <div className="formula-preview" ref={result} />
+          <div className="formula-preview" ref={result} style={{ fontSize }} />
+          {previewError && (
+            <p role="status">
+              {tr('公式预览失败')} · {previewError}
+            </p>
+          )}
 
           <footer>
             <TaskCenterButton />
@@ -768,32 +783,14 @@ export default function FormulaDialog({
             </button>
             <button
               className="primary"
-              disabled={busy || !latex.trim()}
+              disabled={busy || !!previewError || !latex.trim()}
               onClick={async () => {
                 try {
                   // KaTeX HTML stays editable in the dialog; the paper receives its transparent PNG snapshot.
-                  const { default: html2canvas } = await import('html2canvas');
-                  const element = result.current!.querySelector<HTMLElement>('.katex')!,
-                    bounds = element.getBoundingClientRect();
-                  const scale = Math.min(
-                    8,
-                    Math.sqrt(8_000_000 / Math.max(1, bounds.width * bounds.height)),
+                  const image = await formulaSnapshot(
+                    result.current!.querySelector<HTMLElement>('.katex')!,
                   );
-                  const c = await html2canvas(element, {
-                    backgroundColor: null,
-                    scale,
-                    onclone: (doc) => {
-                      const preview = doc.querySelector<HTMLElement>('.formula-preview');
-                      if (preview) preview.style.color = '#23324d';
-                    },
-                  });
-                  onInsert(
-                    await canvasPngDataUrl(c),
-                    (c.width / scale) * 2,
-                    (c.height / scale) * 2,
-                    latex,
-                    macros,
-                  );
+                  onInsert(image.data, image.width, image.height, latex, macros);
                 } catch {
                   setStatus(tr('公式插入失败，请复制 LaTeX 保存'));
                 }

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import { blankPage, validNotebook, type Notebook } from './model';
-import { clonePage, duplicateNotebookPage } from './duplicatePage';
+import { clonePage, duplicateNotebookPage, duplicateNotebookPages } from './duplicatePage';
 import { exportPdf } from './pdfExport';
 import { PDFDict, PDFName, PDFHexString, PDFArray } from 'pdf-lib';
 import { packPdfExport, unpackPdfExport } from './pdfExportSnapshot';
@@ -37,6 +37,34 @@ it('validates saved bookmarks while accepting old projects without them', () => 
     validNotebook({ ...n, bookmarks: [{ id: 'b', pageId: n.pages[0].id, title: 'Section' }] }),
   ).toBe(true);
   expect(validNotebook({ ...n, bookmarks: [{ id: 'b', pageId: 4, title: 'bad' }] })).toBe(false);
+});
+
+it('duplicates a non-contiguous mixed selection as one ordered batch with independent PDF sources', async () => {
+  const pdf = await PDFDocument.create();
+  pdf.addPage([400, 600]);
+  pdf.addPage([500, 600]);
+  const pages = [
+    { ...blankPage(400, 600), sourceIndex: 0 },
+    blankPage(210, 297),
+    blankPage(300, 400),
+    { ...blankPage(500, 600), sourceIndex: 1 },
+    blankPage(600, 700),
+  ];
+  pages[1].reviews = [
+    { id: 'review', text: 'Retain me', region: { x: 1, y: 2, width: 3, height: 4 } },
+  ];
+  const notebook: Notebook = { version: 1, name: 'batch', source: await pdf.save(), pages };
+  const result = await duplicateNotebookPages(notebook, [3, 0, 1, 1]);
+  expect(result.pages.map((p) => p.width)).toEqual([400, 210, 300, 500, 400, 210, 500, 600]);
+  expect(result.pages.map((p) => p.sourceIndex)).toEqual([0, null, null, 1, 2, null, 3, null]);
+  expect(new Set(result.pages.map((p) => p.id)).size).toBe(8);
+  expect(result.pages[5].reviews?.[0].id).not.toBe('review');
+  result.pages[5].reviews![0].text = 'Changed copy';
+  expect(pages[1].reviews[0].text).toBe('Retain me');
+  expect((await PDFDocument.load(await exportPdf(result))).getPageCount()).toBe(8);
+  expect((await PDFDocument.load(notebook.source!)).getPageCount()).toBe(2);
+  await expect(duplicateNotebookPages(notebook, [])).rejects.toThrow('page-missing');
+  await expect(duplicateNotebookPages(notebook, [0, 99])).rejects.toThrow('page-missing');
 });
 it('exports project bookmarks through the worker snapshot to the reordered page reference', async () => {
   const a = blankPage(),

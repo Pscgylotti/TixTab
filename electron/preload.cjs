@@ -1,4 +1,5 @@
 const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
+const windowsDesktop = typeof process !== 'undefined' && process.platform === 'win32';
 let systemLanguages = [];
 try {
   const prefix = '--tixtab-system-languages=';
@@ -12,8 +13,44 @@ try {
 } catch {
   /* An unavailable system preference falls back to English in the renderer. */
 }
+const displayArg = '--tixtab-ink-displays=';
+let inkDisplays = [];
+try {
+  const value =
+    typeof process !== 'undefined' && process.argv?.find((s) => s.startsWith(displayArg));
+  const displays = value && JSON.parse(value.slice(displayArg.length));
+  if (Array.isArray(displays)) inkDisplays = displays;
+} catch {
+  /* Use logical screen inches when display density is unavailable. */
+}
+if (windowsDesktop)
+  ipcRenderer.on('ink:displays', (_event, displays) => {
+    if (Array.isArray(displays)) inkDisplays = displays;
+  });
 contextBridge.exposeInMainWorld('surfaceDesktop', {
   systemLanguages,
+  screenCssPixelsPerInch: (x, y) => {
+    const display = inkDisplays.find(
+      (d) => x >= d.x && y >= d.y && x < d.x + d.width && y < d.y + d.height,
+    );
+    return (display?.dipPerInch ?? 96) / webFrame.getZoomFactor();
+  },
+  projectDrag: windowsDesktop
+    ? {
+        begin: (region) => ipcRenderer.invoke('project:drag', { action: 'begin', region }),
+        drop: (token, name, data) =>
+          ipcRenderer.invoke('project:drag', { action: 'drop', token, name, data }),
+        release: (token) => ipcRenderer.invoke('project:drag', { action: 'release', token }),
+      }
+    : undefined,
+  captureDrag: windowsDesktop
+    ? {
+        prepare: (image, locale) =>
+          ipcRenderer.invoke('capture:drag', { action: 'prepare', image, locale }),
+        start: (token) => ipcRenderer.invoke('capture:drag', { action: 'start', token }),
+        release: (token) => ipcRenderer.invoke('capture:drag', { action: 'release', token }),
+      }
+    : undefined,
   setUiScale: (value) => {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0.5 || value > 4)
       return false;
@@ -105,6 +142,17 @@ contextBridge.exposeInMainWorld('surfaceDesktop', {
     },
   },
   chatgpt: { run: (request) => ipcRenderer.invoke('chatgpt:run', request) },
+  codexAgent:
+    windowsDesktop && process.arch === 'x64'
+      ? {
+          run: (request) => ipcRenderer.invoke('agent:run', request),
+          onEvent: (callback) => {
+            const listener = (_event, message) => callback(message);
+            ipcRenderer.on('agent:event', listener);
+            return () => ipcRenderer.removeListener('agent:event', listener);
+          },
+        }
+      : undefined,
   zotero: {
     run: (request) => ipcRenderer.invoke('zotero:run', request),
     cancel: () => ipcRenderer.invoke('zotero:cancel'),
@@ -147,6 +195,7 @@ contextBridge.exposeInMainWorld('surfaceDesktop', {
   startNativeTexo: () => ipcRenderer.invoke('texo:start-native'),
   toggleFullscreen: () => ipcRenderer.invoke('window:fullscreen'),
   fullscreenState: (active) => ipcRenderer.invoke('window:fullscreen-state', active),
+  setFullscreenKeepAwake: (enabled) => ipcRenderer.invoke('window:fullscreen-keep-awake', enabled),
   penTailVoice: {
     configure: (enabled) => ipcRenderer.invoke('pen:tail-voice-configure', enabled),
     onPress: (callback) => {

@@ -1,13 +1,13 @@
 {
   "name": "tixtab",
-  "version": "0.3.10",
+  "version": "0.3.11",
   "private": true,
   "description": "Pen-first PDF reading and annotation workspace",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "prepare:runtime": "node scripts/prepare-runtime.mjs",
+    "prepare:runtime": "node scripts/prepare-runtime.mjs && node scripts/build-project-drag.mjs",
     "prepare:native-ocr": "node scripts/build-native-ocr.mjs",
     "prepare:icons": "node scripts/prepare-icons.mjs",
     "verify:icons": "node scripts/verify-icons.mjs --check",
@@ -42,6 +42,7 @@
     "@excalidraw/excalidraw": "0.18.1",
     "@huggingface/transformers": "^3.7.5",
     "@mintplex-labs/piper-tts-web": "1.0.5",
+    "diff": "9.0.0",
     "html2canvas": "^1.4.1",
     "idb-keyval": "^6.2.2",
     "katex": "^0.16.22",
@@ -63,6 +64,7 @@
     "tesseract.js-core": "7.0.0"
   },
   "devDependencies": {
+    "@openai/codex": "0.159.0",
     "@playwright/test": "^1.56.0",
     "@types/katex": "^0.16.7",
     "@types/node": "^22.15.0",
@@ -85,7 +87,7 @@
     "electronDist": "node_modules/electron/dist",
     "npmRebuild": false,
     "directories": {
-      "output": "release/0.3.10"
+      "output": "release/0.3.11"
     },
     "files": [
       "dist/**/*",
@@ -99,6 +101,24 @@
       "node_modules/@koromix/koffi-win32-x64/**/*"
     ],
     "extraFiles": [
+      {
+        "from": ".cache/project-drag/Release/TixTab.ProjectDrag.dll",
+        "to": "native/TixTab.ProjectDrag.dll"
+      },
+      {
+        "from": "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc",
+        "to": "native/codex",
+        "filter": [
+          "codex-package.json",
+          "bin/**",
+          "codex-resources/**",
+          "codex-path/**"
+        ]
+      },
+      {
+        "from": "native/codex-licenses",
+        "to": "native/codex/licenses"
+      },
       {
         "from": ".cache/native-ocr/runtime",
         "to": "native/ocr"

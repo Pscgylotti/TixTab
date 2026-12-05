@@ -4,6 +4,50 @@
   z-index: 0;
   isolation: isolate;
 }
+.canvas-container > .reading-view {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+.canvas-container > .reading-view::-webkit-scrollbar {
+  width: 13px;
+  height: 10px;
+  background: var(--surface-sunken);
+}
+.canvas-container > .reading-view::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: var(--text-subtle) padding-box;
+}
+.canvas-container > .reading-view::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-muted);
+}
+.canvas-container > .reading-view::-webkit-scrollbar-button:single-button {
+  width: 10px;
+  height: 13px;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 8px 6px;
+}
+.canvas-container > .reading-view::-webkit-scrollbar-button:vertical:decrement {
+  background-image: conic-gradient(from 146deg at 50% 0, var(--text-subtle) 68deg, transparent 0);
+}
+.canvas-container > .reading-view::-webkit-scrollbar-button:vertical:increment {
+  background-image: conic-gradient(
+    from -34deg at 50% 100%,
+    var(--text-subtle) 68deg,
+    transparent 0
+  );
+}
+.canvas-container > .reading-view::-webkit-scrollbar-button:horizontal:decrement {
+  background-image: conic-gradient(from 69deg at 0 50%, var(--text-subtle) 42deg, transparent 0);
+}
+.canvas-container > .reading-view::-webkit-scrollbar-button:horizontal:increment {
+  background-image: conic-gradient(
+    from 249deg at 100% 50%,
+    var(--text-subtle) 42deg,
+    transparent 0
+  );
+}
 .canvas-container > .surface .paper-position {
   top: calc((100% - var(--page-controls-inset, 0px)) / 2);
 }

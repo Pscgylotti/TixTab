@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { createRequire } from 'node:module';
+const { PDFDocument, StandardFonts } = createRequire(import.meta.url)('pdf-lib');
 import { readFile } from 'node:fs/promises';
 async function saved(page: Page) {
   const pending = page.waitForEvent('download');
@@ -99,7 +100,7 @@ test('keyboard multi-selection copies mixed PDF/blank pages across documents as 
   await page.keyboard.press('Control+y');
   await expect(page.locator('.page-navigation')).toContainText('/ 4');
 });
-test('mouse/touch paint selection stays virtualized and Escape restores normal page browsing', async ({
+test('mouse and touch toggle only on tap release; dragging scrolls the virtual list without selecting', async ({
   page,
 }) => {
   await page.goto('/');
@@ -136,26 +137,40 @@ test('mouse/touch paint selection stays virtualized and Escape restores normal p
   };
   const first = await point(1),
     third = await point(3);
-  await page.mouse.move(first.x, first.y);
+  const count = page.locator('.sidebar-heading .count');
+  await page.mouse.move(third.x, third.y);
   await page.mouse.down();
+  await expect(count).toContainText('0 / 200');
+  await page.mouse.up();
+  const thirdOption = list.getByRole('option', { name: '第 3 页', exact: true });
+  await expect(thirdOption).toHaveAttribute('aria-selected', 'true');
+  await page.mouse.down();
+  await page.mouse.move(first.x, first.y, { steps: 8 });
+  expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(80);
+  await expect(count).toContainText('1 / 200');
   await page.mouse.move(third.x, third.y, { steps: 8 });
   await page.mouse.up();
-  await expect(list.locator('[aria-selected=true]')).toHaveCount(3);
-  await list.getByRole('option', { name: '第 2 页', exact: true }).click();
-  await expect(list.locator('[aria-selected=true]')).toHaveCount(2);
-  const client = await contextSession(page),
-    fourth = await point(4),
-    fifth = await point(5);
+  await expect(thirdOption).toHaveAttribute('aria-selected', 'true');
+  const client = await contextSession(page);
+  const tap = await point(3);
   await client.send('Input.dispatchTouchEvent', {
     type: 'touchStart',
-    touchPoints: [{ ...fourth, id: 1 }],
+    touchPoints: [{ ...tap, id: 1 }],
+  });
+  await expect(thirdOption).toHaveAttribute('aria-selected', 'true');
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(count).toContainText('0 / 200');
+  await client.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ ...tap, id: 1 }],
   });
   await client.send('Input.dispatchTouchEvent', {
     type: 'touchMove',
-    touchPoints: [{ ...fifth, id: 1 }],
+    touchPoints: [{ x: tap.x, y: tap.y - 110, id: 1 }],
   });
   await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await expect(list.locator('[aria-selected=true]')).toHaveCount(4);
+  await expect(count).toContainText('0 / 200');
+  expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(50);
   expect(await list.locator('.page-card').count()).toBeLessThan(20);
   await list.focus();
   await list.press('Shift+End');

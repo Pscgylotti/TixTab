@@ -3,19 +3,24 @@ import { Copy, ScanText, X } from 'lucide-react';
 import { copyImage } from './clipboard';
 import { t, useLocale } from './i18n';
 import ImageDownloadButton from './ImageDownloadButton';
+import { useCaptureDrag } from './useCaptureDrag';
+import type { ImportedImage } from './svgImport';
 
 export default function CapturePreview({
   image,
   onOcr,
   onClose,
+  onInsert,
 }: {
   image: string;
   onOcr: () => void;
   onClose: () => void;
+  onInsert: (image: ImportedImage) => void;
 }) {
   useLocale();
   const [status, setStatus] = useState('');
   const [copying, setCopying] = useState(false);
+  const drag = useCaptureDrag(image, onInsert, setStatus);
   return (
     <div
       className="modal-scrim"
@@ -38,7 +43,7 @@ export default function CapturePreview({
             <X size={18} />
           </button>
         </header>
-        <img className="capture-preview-image" src={image} alt={t('选中区域')} />
+        <img className="capture-preview-image" src={image} alt={t('选中区域')} {...drag} />
         <footer>
           <ImageDownloadButton source={image} name="TixTab-capture.png" onError={setStatus} />
           <button

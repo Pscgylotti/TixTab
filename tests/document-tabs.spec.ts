@@ -304,6 +304,118 @@ test('拖动标签插入排序保持当前文档，取消不改变顺序，重�
   await expect(page.getByRole('tab')).toHaveText(['Beta', 'Gamma', 'Alpha']);
 });
 
+test('held tabs reorder over the toolbar and export the chosen project beyond it', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const state = ((window as any).__tabDrag = {
+      exports: [],
+      starts: 0,
+      released: [],
+      holdPrepare: false,
+    } as any);
+    (window as any).surfaceDesktop = {
+      onFullscreen: () => () => {},
+      projectDrag: {
+        begin: async () => {
+          const token = String(++state.starts);
+          if (state.holdPrepare) {
+            await new Promise((resolve) => (state.prepared = resolve));
+            return { ok: true }; // The native guard observed re-entry.
+          }
+          return { ok: true, token };
+        },
+        drop: async (_token: string, name: string, data: string) => {
+          state.exports.push({ name, data });
+          return new Promise((resolve) => (state.finish = () => resolve({ ok: true })));
+        },
+        release: async (token: string) => state.released.push(token),
+      },
+    };
+  });
+  await page.reload();
+  await expect(page.getByRole('button', { name: '打开', exact: true })).toBeEnabled();
+  const files = await Promise.all(['Alpha', 'Beta'].map((n) => fixture(n)));
+  await page.locator('input[type=file]').setInputFiles(files);
+  const alpha = page.getByRole('tab', { name: 'Alpha', exact: true });
+  const beta = page.getByRole('tab', { name: 'Beta', exact: true });
+  await expect(beta).toHaveAttribute('aria-selected', 'true');
+  const hold = async () => {
+    const a = (await alpha.boundingBox())!;
+    await page.mouse.move(a.x + 10, a.y + 10);
+    await page.mouse.down();
+    await expect(page.getByRole('menu', { name: '标签页操作' })).toBeVisible();
+  };
+  const toolbar = page.locator('.workspace-heading');
+  const bar = (await toolbar.boundingBox())!;
+  const x = bar.x + bar.width - 10,
+    y = bar.y + 5;
+  const outside = (await page.locator('.canvas-container').boundingBox())!.y + 30;
+  await hold();
+  await page.mouse.move(x, y);
+  await page.mouse.up();
+  await expect(page.getByRole('tab')).toHaveText(['Beta', 'Alpha']);
+  expect(await page.evaluate(() => (window as any).__tabDrag.exports)).toHaveLength(0);
+  await hold();
+  await page.mouse.move(x, outside);
+  await expect(page.locator('html')).toHaveAttribute('data-project-drag', 'true');
+  await expect(alpha).toBeVisible();
+  // The native window is hidden after capturing the full top band.
+  await expect(toolbar).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).__tabDrag.exports.length)).toBe(1);
+  const snapshot = await page.evaluate(() => (window as any).__tabDrag.exports.at(-1));
+  expect(snapshot.name).toBe('Alpha');
+  const data = JSON.parse(snapshot.data);
+  expect(data.source).toBe(files[0].buffer.toString('base64'));
+  expect(data.pages).toHaveLength(3);
+  await page.evaluate(() => (window as any).__tabDrag.finish());
+  await page.mouse.up();
+  await expect(toolbar).toBeVisible();
+  await expect(beta).toHaveAttribute('aria-selected', 'true');
+  // Moving within the strip before the menu delay previously locked the
+  // pointer into reordering for the rest of the press.
+  const early = (await alpha.boundingBox())!;
+  await page.mouse.move(early.x + 8, early.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(early.x + 24, early.y + 8);
+  await expect(page.locator('.tab-insertion-line')).toBeVisible();
+  await page.waitForTimeout(500);
+  await page.mouse.move(x, y);
+  await expect(page.locator('.tab-insertion-line')).toBeVisible();
+  const toolbarBottom = await page
+    .locator('.workspace-heading, #drawing-toolbar:not([hidden])')
+    .evaluateAll((bars) => Math.max(...bars.map((bar) => bar.getBoundingClientRect().bottom)));
+  await page.mouse.move(x, Math.ceil(toolbarBottom) + 1);
+  await expect(page.locator('html')).toHaveAttribute('data-project-drag', 'true', {
+    timeout: 3000,
+  });
+  await expect(page.locator('.tab-insertion-line')).toHaveCount(0);
+  await page.evaluate(() => (window as any).__tabDrag.finish());
+  await page.mouse.up();
+  await expect(toolbar).toBeVisible();
+  await expect(page.getByRole('tab')).toHaveText(['Beta', 'Alpha']);
+  await page.evaluate(() => {
+    (window as any).__tabDrag.holdPrepare = true;
+  });
+  await hold();
+  await page.mouse.move(x, outside);
+  await expect
+    .poll(() => page.evaluate(() => typeof (window as any).__tabDrag.prepared))
+    .toBe('function');
+  await page.mouse.move(x, y);
+  const a = (await alpha.boundingBox())!;
+  await page.mouse.move(a.x + 10, a.y + 10);
+  await page.waitForTimeout(800);
+  await page.mouse.up();
+  await page.evaluate(() => (window as any).__tabDrag.prepared());
+  await expect(page.locator('html')).not.toHaveAttribute('data-project-drag', 'true');
+  expect(await page.evaluate(() => (window as any).__tabDrag.exports)).toHaveLength(2);
+  await expect(page.getByRole('tab')).toHaveText(['Beta', 'Alpha']);
+  await expect(beta).toHaveAttribute('aria-selected', 'true');
+  await alpha.click();
+  await expect(alpha).toHaveAttribute('aria-selected', 'true');
+});
+
 test('长按菜单批量关闭保留编辑内容，右键和键盘菜单可用', async ({ page }) => {
   await page
     .locator('input[type=file]')

@@ -11,7 +11,7 @@ test('left history controls, previewed text/image/editable objects and ink paste
   page,
 }) => {
   const history = page.getByRole('group', { name: '编辑历史与剪贴板' });
-  const first = await page.locator('#drawing-toolbar button').first().getAttribute('aria-label');
+  const first = await history.getByRole('button').first().getAttribute('aria-label');
   expect(first).toBe('撤销');
   await page.evaluate(async () => {
     const { copyText, copyImage } = await import('/src/clipboard.ts' as string);
@@ -89,9 +89,7 @@ test('left history controls, previewed text/image/editable objects and ink paste
   await history.getByRole('button', { name: '重做', exact: true }).click();
   await expect.poll(countInk).toBe(1);
   await page.getByRole('button', { name: '收起工具栏', exact: true }).click();
-  expect(await page.locator('.workspace-heading button').first().getAttribute('aria-label')).toBe(
-    '撤销',
-  );
+  expect(await history.getByRole('button').first().getAttribute('aria-label')).toBe('撤销');
   await open();
   await shelf.screenshot({ path: '.cache/clipboard-shelf.png' });
 });

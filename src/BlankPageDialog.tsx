@@ -38,6 +38,7 @@ export default function BlankPageDialog({
       onClose={onClose}
       className="blank-page-dialog"
       width={310}
+      alignAction
     >
       <header>
         <h2>{t('插入空白页')}</h2>
@@ -85,6 +86,7 @@ export default function BlankPageDialog({
       <footer>
         <button
           className="primary"
+          data-anchor-action
           onClick={() => {
             saveBlankPaper(paper);
             try {

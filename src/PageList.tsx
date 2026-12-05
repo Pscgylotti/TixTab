@@ -7,16 +7,17 @@ import {
   useMemo,
   useRef,
   useState,
+  useId,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { PDFDocumentProxy } from './pdfTypes';
 import type { Page } from './model';
 import PageThumbnail from './PageThumbnail';
+import VerticalScrollbar from './VerticalScrollbar';
 import { insertionAt, insertionDestination, makeLayout, visibleRange } from './virtualLayout';
 import { useScrollViewport } from './useScrollViewport';
 import { ScrollVelocity, inertiaStep } from './scrollInertia';
-import { itemAt } from './virtualLayout';
-import { pageSelectionRange } from './pageSelection';
+import { pageSelectionRange, pageActionIndices } from './pageSelection';
 import { Check } from 'lucide-react';
 export default function PageList({
   pages,
@@ -38,6 +39,7 @@ export default function PageList({
   onExitSelection,
   onCopyPages,
   onDropOnScratch,
+  disabled = false,
 }: {
   pages: Page[];
   pdf: PDFDocumentProxy | null;
@@ -58,8 +60,10 @@ export default function PageList({
   onExitSelection?: () => void;
   onCopyPages?: (indices: number[]) => void;
   onDropOnScratch?: (index: number, x: number, y: number) => boolean;
+  disabled?: boolean;
 }) {
   useLocale();
+  const listId = useId();
   const root = useRef<HTMLDivElement>(null),
     timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
     suppressClick = useRef(0);
@@ -68,10 +72,14 @@ export default function PageList({
   const [cursor, setCursor] = useState(index);
   const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
   const pageIds = useMemo(() => pages.map((page) => page.id), [pages]);
-  const selecting = useRef<{ base: string[]; select: boolean } | null>(null);
   const keyboardRange = useRef<{ base: string[]; anchor: number } | null>(null);
-  const selectionState = useRef({ pageIds, onSelectionChange });
-  selectionState.current = { pageIds, onSelectionChange };
+  const togglePage = (at: number) => {
+    keyboardRange.current = null;
+    setCursor(at);
+    onSelectionChange?.(
+      pageSelectionRange(pageIds, selectedIds, at, at, !selected.has(pageIds[at])),
+    );
+  };
   const velocity = useRef(new ScrollVelocity()),
     kineticFrame = useRef(0);
   const stopKinetic = () => {
@@ -124,6 +132,11 @@ export default function PageList({
     [menu, setMenu] = useState<number | null>(null);
   const menuRef = useRef(menu);
   menuRef.current = menu;
+  const menuIndices =
+    menu === null ? [] : pageActionIndices(pageIds, selectedIds, selectionMode, menu);
+  const menuSelection = new Set(menuIndices);
+  const canMoveUp = menuIndices.some((i) => i > 0 && !menuSelection.has(i - 1));
+  const canMoveDown = menuIndices.some((i) => i < pages.length - 1 && !menuSelection.has(i + 1));
   const [menuPosition, setMenuPosition] = useState({ left: 8, top: 8 });
   useLayoutEffect(() => {
     if (menu === null) return;
@@ -145,7 +158,6 @@ export default function PageList({
     autoFrame.current = 0;
     const pointer = contact.current?.id;
     contact.current = null;
-    selecting.current = null;
     if (pointer !== undefined && root.current?.hasPointerCapture(pointer))
       root.current.releasePointerCapture(pointer);
     setDrag(null);
@@ -153,7 +165,6 @@ export default function PageList({
   };
   useEffect(() => {
     const cancel = () => {
-      if (selecting.current) selectionState.current.onSelectionChange?.(selecting.current.base);
       stopKinetic();
       if (contact.current) suppressClick.current = performance.now() + 800;
       cleanup();
@@ -217,20 +228,6 @@ export default function PageList({
     const c = contact.current,
       el = root.current;
     if (!c || !el) return;
-    if (selecting.current) {
-      const to = itemAt(
-        geometry.current,
-        el.scrollTop + c.lastY - el.getBoundingClientRect().top - 4,
-      );
-      if (to !== c.to) {
-        c.to = to;
-        setCursor(to);
-        onSelectionChange?.(
-          pageSelectionRange(pageIds, selecting.current.base, c.from, to, selecting.current.select),
-        );
-      }
-      return;
-    }
     c.to = insertionAt(
       geometry.current,
       el.scrollTop + c.lastY - el.getBoundingClientRect().top - 4,
@@ -241,7 +238,7 @@ export default function PageList({
     autoFrame.current = 0;
     const c = contact.current,
       el = root.current;
-    if (!c || (!c.held && !selecting.current) || !c.moved || !el) return;
+    if (!c || !c.held || !c.moved || !el) return;
     const bounds = el.getBoundingClientRect(),
       speed =
         c.lastY < bounds.top + 35
@@ -258,7 +255,7 @@ export default function PageList({
     }
   };
   const down = (e: ReactPointerEvent, from: number) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || (e.pointerType === 'touch' && !e.isPrimary)) return;
     stopKinetic();
     if (e.pointerType === 'touch') velocity.current.add(e.clientX, e.clientY, performance.now());
     setMenu(null);
@@ -278,14 +275,7 @@ export default function PageList({
     if (selectionMode) {
       e.preventDefault();
       e.stopPropagation();
-      keyboardRange.current = null;
       root.current?.focus({ preventScroll: true });
-      setCursor(from);
-      selecting.current = { base: [...selectedIds], select: !selected.has(pages[from].id) };
-      onSelectionChange?.(
-        pageSelectionRange(pageIds, selectedIds, from, from, selecting.current.select),
-      );
-      suppressClick.current = performance.now() + 800;
       return;
     }
     timer.current = setTimeout(() => {
@@ -299,24 +289,15 @@ export default function PageList({
   const move = (e: ReactPointerEvent) => {
     const c = contact.current;
     if (!c || c.id !== e.pointerId) return;
-    if (selecting.current) {
-      e.preventDefault();
-      e.stopPropagation();
-      c.lastY = e.clientY;
-      if (Math.hypot(e.clientX - c.x, e.clientY - c.y) > 6) c.moved = true;
-      dragTarget();
-      if (c.moved && !autoFrame.current) autoFrame.current = requestAnimationFrame(autoScroll);
-      return;
-    }
     const distance = Math.hypot(e.clientX - c.x, e.clientY - c.y),
       el = root.current!;
     if (!c.held) {
       if (e.pointerType === 'touch') velocity.current.add(e.clientX, e.clientY, performance.now());
-      if (distance > 8) {
+      if (c.moved || distance > 8) {
         clearTimeout(timer.current);
         c.moved = true;
         suppressClick.current = performance.now() + 800;
-        if (e.pointerType !== 'mouse') el.scrollTop -= e.clientY - c.lastY;
+        if (selectionMode || e.pointerType !== 'mouse') el.scrollTop -= e.clientY - c.lastY;
       }
     } else if (distance > 6) {
       e.preventDefault();
@@ -336,23 +317,18 @@ export default function PageList({
   const end = (e: ReactPointerEvent, cancel = false) => {
     const c = contact.current;
     if (!c || c.id !== e.pointerId) return;
-    if (selecting.current) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (cancel) onSelectionChange?.(selecting.current.base);
-      else {
-        c.lastY = e.clientY;
-        dragTarget();
-      }
-      suppressClick.current = performance.now() + 800;
-      cleanup();
-      velocity.current.reset();
-      return;
-    }
     if (c.held || c.moved) suppressClick.current = performance.now() + 800;
     if (!cancel && !c.held && !c.moved) {
       suppressClick.current = performance.now() + 800;
-      onSelect(c.from);
+      if (selectionMode) {
+        const releaseCard = document.elementFromPoint(e.clientX, e.clientY)?.closest('.page-card');
+        if (
+          Math.hypot(e.clientX - c.x, e.clientY - c.y) <= 8 &&
+          releaseCard === root.current?.querySelector(`[data-page-index="${c.from}"]`)
+        ) {
+          togglePage(c.from);
+        }
+      } else onSelect(c.from);
     }
     if (!cancel && c.held && c.moved) {
       const destination = insertionDestination(c.from, c.to);
@@ -380,288 +356,317 @@ export default function PageList({
           </div>,
           document.body,
         )}
-      <div
-        className={`page-list${selectionMode ? ' page-list-selecting' : ''}`}
-        role={selectionMode ? 'listbox' : undefined}
-        aria-label={selectionMode ? tr('选择页面') : undefined}
-        aria-multiselectable={selectionMode ? true : undefined}
-        tabIndex={selectionMode ? 0 : undefined}
-        onKeyDown={(event) => {
-          if (
-            selectionMode &&
-            [
-              'ArrowUp',
-              'ArrowDown',
-              'ArrowLeft',
-              'ArrowRight',
-              'Enter',
-              ' ',
-              'Escape',
-              'Home',
-              'End',
-            ].includes(event.key)
-          ) {
-            event.preventDefault();
-            event.stopPropagation();
-            if (event.key === 'Escape') {
-              onExitSelection?.();
-              return;
-            }
-            const at = Math.min(cursor, pages.length - 1);
-            if (event.key === 'Enter' || event.key === ' ') {
-              keyboardRange.current = null;
-              onSelectionChange?.(
-                pageSelectionRange(pageIds, selectedIds, at, at, !selected.has(pages[at].id)),
-              );
-              return;
-            }
-            const next =
-              event.key === 'Home'
-                ? 0
-                : event.key === 'End'
-                  ? pages.length - 1
-                  : Math.max(
-                      0,
-                      Math.min(
-                        pages.length - 1,
-                        at + (['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : -1),
-                      ),
-                    );
-            if (event.shiftKey) {
-              keyboardRange.current ||= { base: [...selectedIds], anchor: at };
-              onSelectionChange?.(
-                pageSelectionRange(
-                  pageIds,
-                  keyboardRange.current.base,
-                  keyboardRange.current.anchor,
-                  next,
-                ),
-              );
-            } else keyboardRange.current = null;
-            setCursor(next);
-            const el = root.current!,
-              top = layout.offsets[next] + 4,
-              bottom = layout.offsets[next + 1] + 4;
-            if (top < el.scrollTop) el.scrollTop = top;
-            else if (bottom > el.scrollTop + el.clientHeight)
-              el.scrollTop = bottom - el.clientHeight;
-            el.focus({ preventScroll: true });
-            measure();
-            return;
-          }
-          if (
-            selectionMode &&
-            (event.ctrlKey || event.metaKey) &&
-            event.key.toLowerCase() === 'a'
-          ) {
-            event.preventDefault();
-            event.stopPropagation();
-            keyboardRange.current = null;
-            onSelectionChange?.(pageIds);
-            return;
-          }
-          if (
-            !(event.ctrlKey || event.metaKey) ||
-            event.altKey ||
-            event.shiftKey ||
-            !['c', 'v'].includes(event.key.toLowerCase())
-          )
-            return;
-          event.preventDefault();
-          event.stopPropagation();
-          const value = (event.target as HTMLElement)
-            .closest('[data-page-index]')
-            ?.getAttribute('data-page-index');
-          const at = value === null || value === undefined ? index : Number(value);
-          if (!Number.isInteger(at) || !pages[at]) return;
-          if (event.key.toLowerCase() === 'c') {
-            if (selectionMode)
-              onCopyPages?.(pages.flatMap((p, i) => (selected.has(p.id) ? [i] : [])));
-            else onCopyPage?.(at);
-          } else if (hasCopiedPage) onPastePage?.(at);
-        }}
-        ref={root}
-        onPointerDownCapture={(e) => {
-          if (contact.current && contact.current.id !== e.pointerId) {
-            stopKinetic();
-            cleanup();
-          } else if (!contact.current) stopKinetic();
-        }}
-        onWheel={stopKinetic}
-        onPointerMove={move}
-        onPointerUp={(e) => end(e)}
-        onPointerCancel={(e) => end(e, true)}
-        onLostPointerCapture={(e) => end(e, true)}
-      >
-        <div className="virtual-thumbnail-layout" style={{ height: layout.total }}>
-          {drag && (
-            <div
-              className="page-insertion-line"
-              data-insertion-index={drag.to}
-              aria-hidden="true"
-              style={{ top: Math.max(0, Math.min(layout.total - 2, layout.offsets[drag.to])) }}
-            />
-          )}
-          {pages.slice(range.start, range.end).map((p, n) => {
-            const i = range.start + n;
-            return (
-              <div
-                className="page-list-item"
-                key={p.id}
-                style={{
-                  position: 'absolute',
-                  top: layout.offsets[i],
-                  left: 0,
-                  right: 0,
-                  height: layout.offsets[i + 1] - layout.offsets[i],
-                }}
-              >
-                <button
-                  className={`page-card ${(selectionMode ? selected.has(p.id) : i === index) ? 'selected' : ''} ${drag?.from === i ? 'dragging' : ''}`}
-                  role={selectionMode ? 'option' : undefined}
-                  aria-selected={selectionMode ? selected.has(p.id) : undefined}
-                  data-selection-cursor={selectionMode && cursor === i ? true : undefined}
-                  tabIndex={selectionMode ? -1 : undefined}
-                  aria-label={tr('第 {0} 页', i + 1)}
-                  data-page-index={i}
-                  draggable={false}
-                  onPointerDown={(e) => down(e, i)}
-                  onClick={() => {
-                    if (performance.now() <= suppressClick.current) return;
-                    if (selectionMode) {
-                      setCursor(i);
-                      onSelectionChange?.(
-                        pageSelectionRange(pageIds, selectedIds, i, i, !selected.has(p.id)),
+      <div className="page-list-frame">
+        <div
+          className={`page-list${selectionMode ? ' page-list-selecting' : ''}`}
+          id={listId}
+          role={selectionMode ? 'listbox' : undefined}
+          aria-label={selectionMode ? tr('选择页面') : undefined}
+          aria-multiselectable={selectionMode ? true : undefined}
+          tabIndex={selectionMode ? 0 : undefined}
+          onKeyDown={(event) => {
+            if (
+              selectionMode &&
+              [
+                'ArrowUp',
+                'ArrowDown',
+                'ArrowLeft',
+                'ArrowRight',
+                'Enter',
+                ' ',
+                'Escape',
+                'Home',
+                'End',
+              ].includes(event.key)
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.key === 'Escape') {
+                onExitSelection?.();
+                return;
+              }
+              const at = Math.min(cursor, pages.length - 1);
+              if (event.key === 'Enter' || event.key === ' ') {
+                togglePage(at);
+                return;
+              }
+              const next =
+                event.key === 'Home'
+                  ? 0
+                  : event.key === 'End'
+                    ? pages.length - 1
+                    : Math.max(
+                        0,
+                        Math.min(
+                          pages.length - 1,
+                          at + (['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : -1),
+                        ),
                       );
-                    } else onSelect(i);
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    cleanup();
-                    setMenu(i);
+              if (event.shiftKey) {
+                keyboardRange.current ||= { base: [...selectedIds], anchor: at };
+                onSelectionChange?.(
+                  pageSelectionRange(
+                    pageIds,
+                    keyboardRange.current.base,
+                    keyboardRange.current.anchor,
+                    next,
+                  ),
+                );
+              } else keyboardRange.current = null;
+              setCursor(next);
+              const el = root.current!,
+                top = layout.offsets[next] + 4,
+                bottom = layout.offsets[next + 1] + 4;
+              if (top < el.scrollTop) el.scrollTop = top;
+              else if (bottom > el.scrollTop + el.clientHeight)
+                el.scrollTop = bottom - el.clientHeight;
+              el.focus({ preventScroll: true });
+              measure();
+              return;
+            }
+            if (
+              selectionMode &&
+              (event.ctrlKey || event.metaKey) &&
+              event.key.toLowerCase() === 'a'
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              keyboardRange.current = null;
+              onSelectionChange?.(pageIds);
+              return;
+            }
+            if (
+              !(event.ctrlKey || event.metaKey) ||
+              event.altKey ||
+              event.shiftKey ||
+              !['c', 'v'].includes(event.key.toLowerCase())
+            )
+              return;
+            event.preventDefault();
+            event.stopPropagation();
+            const value = (event.target as HTMLElement)
+              .closest('[data-page-index]')
+              ?.getAttribute('data-page-index');
+            const at = value === null || value === undefined ? index : Number(value);
+            if (!Number.isInteger(at) || !pages[at]) return;
+            if (event.key.toLowerCase() === 'c') {
+              if (selectionMode)
+                onCopyPages?.(pages.flatMap((p, i) => (selected.has(p.id) ? [i] : [])));
+              else onCopyPage?.(at);
+            } else if (hasCopiedPage && !disabled)
+              onPastePage?.(
+                selectionMode ? (pageActionIndices(pageIds, selectedIds, true).at(-1) ?? at) : at,
+              );
+          }}
+          ref={root}
+          onPointerDownCapture={(e) => {
+            if (contact.current && contact.current.id !== e.pointerId) {
+              stopKinetic();
+              cleanup();
+            } else if (!contact.current) stopKinetic();
+          }}
+          onWheel={stopKinetic}
+          onPointerMove={move}
+          onPointerUp={(e) => end(e)}
+          onPointerCancel={(e) => end(e, true)}
+          onLostPointerCapture={(e) => end(e, true)}
+        >
+          <div className="virtual-thumbnail-layout" style={{ height: layout.total }}>
+            {drag && (
+              <div
+                className="page-insertion-line"
+                data-insertion-index={drag.to}
+                aria-hidden="true"
+                style={{ top: Math.max(0, Math.min(layout.total - 2, layout.offsets[drag.to])) }}
+              />
+            )}
+            {pages.slice(range.start, range.end).map((p, n) => {
+              const i = range.start + n;
+              return (
+                <div
+                  className="page-list-item"
+                  key={p.id}
+                  style={{
+                    position: 'absolute',
+                    top: layout.offsets[i],
+                    left: 0,
+                    right: 0,
+                    height: layout.offsets[i + 1] - layout.offsets[i],
                   }}
                 >
-                  <PageThumbnail page={p} pdf={pdf} />
-                  {selectionMode && (
-                    <span
-                      className={`page-selection-check${selected.has(p.id) ? ' checked' : ''}`}
-                      aria-hidden="true"
-                    >
-                      {selected.has(p.id) && <Check size={12} />}
-                    </span>
-                  )}
-                  <div className="page-caption">
-                    <span>{String(i + 1).padStart(2, '0')}</span>
-                    <span>
-                      {p.sourceIndex === null ? tr('空白页') : tr('原稿 {0}', p.sourceIndex + 1)}
-                    </span>
-                    {i === index && <span className="selected-dot" />}
-                  </div>
-                </button>
-                {menu === i &&
-                  createPortal(
-                    <div
-                      className="page-actions-menu"
-                      style={menuPosition}
-                      role="menu"
-                      aria-label={tr('管理第 {0} 页', i + 1)}
-                      onPointerDown={(e) => e.stopPropagation()}
-                    >
-                      <button role="menuitem" disabled={!i} onClick={() => onMove(i, i - 1)}>
-                        {tr('上移')}
-                      </button>
-                      <button
-                        role="menuitem"
-                        disabled={i === pages.length - 1}
-                        onClick={() => onMove(i, i + 1)}
+                  <button
+                    className={`page-card ${(selectionMode ? selected.has(p.id) : i === index) ? 'selected' : ''} ${drag?.from === i ? 'dragging' : ''}`}
+                    role={selectionMode ? 'option' : undefined}
+                    aria-selected={selectionMode ? selected.has(p.id) : undefined}
+                    data-selection-cursor={selectionMode && cursor === i ? true : undefined}
+                    tabIndex={selectionMode ? -1 : undefined}
+                    aria-label={tr('第 {0} 页', i + 1)}
+                    data-page-index={i}
+                    draggable={false}
+                    onPointerDown={(e) => down(e, i)}
+                    onClick={(event) => {
+                      if (selectionMode) {
+                        // Pointer activation is committed on release. Keep non-pointer
+                        // activation (including assistive technology) available.
+                        if (event.detail === 0) togglePage(i);
+                      } else if (performance.now() > suppressClick.current) onSelect(i);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      if (selectionMode && contact.current) return;
+                      cleanup();
+                      if (selectionMode) {
+                        keyboardRange.current = null;
+                        setCursor(i);
+                        if (!selected.has(p.id)) onSelectionChange?.([p.id]);
+                      }
+                      setMenu(i);
+                    }}
+                  >
+                    <PageThumbnail page={p} pdf={pdf} />
+                    {selectionMode && (
+                      <span
+                        className={`page-selection-check${selected.has(p.id) ? ' checked' : ''}`}
+                        aria-hidden="true"
                       >
-                        {tr('下移')}
-                      </button>
-                      <button
-                        role="menuitem"
-                        disabled={pages.length === 1}
-                        onClick={(event) => {
-                          setMenu(null);
-                          onDelete(i, event.currentTarget.getBoundingClientRect());
-                        }}
+                        {selected.has(p.id) && <Check size={12} />}
+                      </span>
+                    )}
+                    <div className="page-caption">
+                      <span>{String(i + 1).padStart(2, '0')}</span>
+                      <span>
+                        {p.sourceIndex === null ? tr('空白页') : tr('原稿 {0}', p.sourceIndex + 1)}
+                      </span>
+                      {i === index && <span className="selected-dot" />}
+                    </div>
+                  </button>
+                  {menu === i &&
+                    createPortal(
+                      <div
+                        className="page-actions-menu"
+                        style={menuPosition}
+                        role="menu"
+                        aria-label={
+                          selectionMode
+                            ? tr('管理所选 {0} 页', menuIndices.length)
+                            : tr('管理第 {0} 页', i + 1)
+                        }
+                        onPointerDown={(e) => e.stopPropagation()}
                       >
-                        {tr('删除')}
-                      </button>
-                      <button
-                        role="menuitem"
-                        onClick={() => {
-                          setMenu(null);
-                          onDuplicate(i);
-                        }}
-                      >
-                        {tr('复制页面')}
-                      </button>
-                      {onCopyPage && (
                         <button
                           role="menuitem"
-                          onClick={() => {
-                            setMenu(null);
-                            if (selectionMode && selected.has(p.id))
-                              onCopyPages?.(
-                                pages.flatMap((p, i) => (selected.has(p.id) ? [i] : [])),
-                              );
-                            else onCopyPage(i);
-                          }}
+                          disabled={disabled || !canMoveUp}
+                          onClick={() => onMove(i, i - 1)}
                         >
-                          {tr('复制页面到剪贴板')}
+                          {tr('上移')}
                         </button>
-                      )}
-                      {onPastePage && (
                         <button
                           role="menuitem"
-                          disabled={!hasCopiedPage}
-                          onClick={() => {
-                            setMenu(null);
-                            onPastePage(i);
-                          }}
+                          disabled={disabled || !canMoveDown}
+                          onClick={() => onMove(i, i + 1)}
                         >
-                          {tr('粘贴页面')}
+                          {tr('下移')}
                         </button>
-                      )}
-                      {onClearClipboard && (
                         <button
                           role="menuitem"
-                          disabled={!hasCopiedPage}
-                          onClick={() => {
+                          disabled={
+                            disabled || !menuIndices.length || menuIndices.length === pages.length
+                          }
+                          onClick={(event) => {
                             setMenu(null);
-                            onClearClipboard();
+                            onDelete(i, event.currentTarget.getBoundingClientRect());
                           }}
                         >
-                          {tr('清除页面剪贴板')}
+                          {tr(selectionMode ? '删除所选页面' : '删除')}
                         </button>
-                      )}
-                      {onEditPages &&
-                        (['rotate', 'crop', 'split'] as const).map((action) => (
+                        <button
+                          role="menuitem"
+                          disabled={disabled || !menuIndices.length}
+                          onClick={() => {
+                            setMenu(null);
+                            onDuplicate(i);
+                          }}
+                        >
+                          {tr(selectionMode ? '创建所选页副本' : '复制页面')}
+                        </button>
+                        {onCopyPage && (
                           <button
-                            key={action}
                             role="menuitem"
+                            disabled={disabled || !menuIndices.length}
                             onClick={() => {
                               setMenu(null);
-                              onEditPages(action, i);
+                              if (selectionMode) onCopyPages?.(menuIndices);
+                              else onCopyPage(i);
                             }}
                           >
-                            {tr(
-                              { rotate: '旋转页面', crop: '裁剪页面', split: '拆分 / 提取 PDF' }[
-                                action
-                              ],
-                            )}
+                            {tr(selectionMode ? '复制所选页面到剪贴板' : '复制页面到剪贴板')}
                           </button>
-                        ))}
-                      <button role="menuitem" onClick={() => setMenu(null)}>
-                        {tr('关闭')}
-                      </button>
-                    </div>,
-                    document.body,
-                  )}
-              </div>
-            );
-          })}
+                        )}
+                        {onPastePage && (
+                          <button
+                            role="menuitem"
+                            disabled={disabled || !hasCopiedPage}
+                            onClick={() => {
+                              setMenu(null);
+                              onPastePage(menuIndices.at(-1) ?? i);
+                            }}
+                          >
+                            {tr(selectionMode ? '粘贴到最后一个所选页后' : '粘贴页面')}
+                          </button>
+                        )}
+                        {onClearClipboard && (
+                          <button
+                            role="menuitem"
+                            disabled={!hasCopiedPage}
+                            onClick={() => {
+                              setMenu(null);
+                              onClearClipboard();
+                            }}
+                          >
+                            {tr('清除页面剪贴板')}
+                          </button>
+                        )}
+                        {onEditPages &&
+                          (['rotate', 'crop', 'split'] as const).map((action) => (
+                            <button
+                              key={action}
+                              role="menuitem"
+                              disabled={disabled || !menuIndices.length}
+                              onClick={() => {
+                                setMenu(null);
+                                onEditPages(action, i);
+                              }}
+                            >
+                              {tr(
+                                { rotate: '旋转页面', crop: '裁剪页面', split: '拆分 / 提取 PDF' }[
+                                  action
+                                ],
+                              )}
+                            </button>
+                          ))}
+                        <button role="menuitem" onClick={() => setMenu(null)}>
+                          {tr('关闭')}
+                        </button>
+                      </div>,
+                      document.body,
+                    )}
+                </div>
+              );
+            })}
+          </div>
         </div>
+        <VerticalScrollbar
+          target={root}
+          top={viewport.top}
+          height={viewport.height}
+          contentHeight={root.current?.scrollHeight ?? layout.total + 16}
+          label={tr('页面预览滚动条')}
+          controls={listId}
+          onStart={() => {
+            stopKinetic();
+            cleanup();
+          }}
+        />
       </div>
     </>
   );

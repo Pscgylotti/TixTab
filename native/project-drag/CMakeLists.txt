@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.18)
+project(TixTabProjectDrag LANGUAGES CXX)
+add_library(TixTab.ProjectDrag SHARED ProjectDrag.cpp)
+target_link_libraries(TixTab.ProjectDrag PRIVATE ole32 shell32 uuid user32 gdi32)
+set_target_properties(TixTab.ProjectDrag PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)

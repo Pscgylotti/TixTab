@@ -36,7 +36,7 @@ export default function ExtraTools({
   presentation?: boolean;
   onPlayerChange: (change: Partial<MusicPlayerState>) => void;
 }) {
-  const [anchor, setAnchor] = useState<DOMRect | null>(null),
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null),
     [images, setImages] = useState(false),
     [camera, setCamera] = useState(false),
     [local, setLocal] = useState<'correct' | 'music' | null>(null);
@@ -53,7 +53,7 @@ export default function ExtraTools({
         title={t('额外工具')}
         disabled={disabled}
         aria-expanded={!!anchor}
-        onClick={(e) => setAnchor(anchor ? null : e.currentTarget.getBoundingClientRect())}
+        onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
       >
         <Wrench size={18} />
       </button>

@@ -34,6 +34,7 @@ export interface PlacedImage {
   rotation?: 0 | 90 | 180 | 270;
   textBox?: TextBox;
   latex?: string;
+  formulaFontSize?: number;
   macros?: Record<string, string>;
   scene?: Record<string, unknown>;
   ocr?: OcrAnnotation;
@@ -53,6 +54,7 @@ export interface PlacedImage {
 }
 export interface TextBox {
   format?: 'plain' | 'markdown';
+  layoutWidth?: number;
   content: string;
   fontSize: number;
   color: string;
@@ -63,6 +65,8 @@ export function validTextBox(value: unknown): value is TextBox {
   const box = value as TextBox;
   return (
     (box.format === undefined || ['plain', 'markdown'].includes(box.format)) &&
+    (box.layoutWidth === undefined ||
+      (Number.isFinite(box.layoutWidth) && box.layoutWidth > 0 && box.layoutWidth <= 4050)) &&
     typeof box.content === 'string' &&
     box.content.length <= 10_000 &&
     Number.isFinite(box.fontSize) &&
@@ -205,7 +209,12 @@ export function hitStroke(stroke: Stroke, from: Point, to: Point, radius: number
           intersects(from, to, pts[i - 1], p))),
   );
 }
-export function hitImage(image: PlacedImage, from: Point, to: Point, radius: number) {
+export function imageHitRange(
+  image: PlacedImage,
+  from: Point,
+  to: Point,
+  radius: number,
+): [number, number] | null {
   const left = image.x - radius,
     right = image.x + image.width + radius,
     top = image.y - radius,
@@ -217,16 +226,19 @@ export function hitImage(image: PlacedImage, from: Point, to: Point, radius: num
     [from[1], to[1] - from[1], top, bottom],
   ]) {
     if (delta === 0) {
-      if (origin < min || origin > max) return false;
+      if (origin < min || origin > max) return null;
     } else {
       const a = (min - origin) / delta,
         b = (max - origin) / delta;
       low = Math.max(low, Math.min(a, b));
       high = Math.min(high, Math.max(a, b));
-      if (low > high) return false;
+      if (low > high) return null;
     }
   }
-  return true;
+  return [low, high];
+}
+export function hitImage(image: PlacedImage, from: Point, to: Point, radius: number) {
+  return imageHitRange(image, from, to, radius) !== null;
 }
 function intersects(a: Point, b: Point, c: Point, d: Point) {
   const cross = (p: Point, q: Point, r: Point) =>
@@ -389,6 +401,10 @@ export function validNotebook(value: unknown): value is Notebook {
                 Number.isInteger(i.colorKey.tolerance) &&
                 i.colorKey.tolerance >= 0 &&
                 i.colorKey.tolerance <= 255)) &&
+            (i.formulaFontSize === undefined ||
+              (Number.isFinite(i.formulaFontSize) &&
+                i.formulaFontSize >= 8 &&
+                i.formulaFontSize <= 72)) &&
             (i.rotation === undefined || [0, 90, 180, 270].includes(i.rotation)) &&
             (i.kind !== 'text' || validTextBox(i.textBox)) &&
             (i.macros === undefined || validMacroSnapshot(i.macros)) &&

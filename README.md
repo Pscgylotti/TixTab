@@ -8,12 +8,14 @@ Supports Surface Pen.
 
 ## Get started
 
-1. Use the Windows installer `TixTab-0.3.10-lite-setup-x64.exe`, then launch TixTab from the desktop or Start menu. Basic PDF features need no Node.js or Python. The installer supports upgrades, an optional desktop shortcut, and an unchecked PDF association option. Windows asks you to confirm the default PDF app in Settings.
+1. Use the Windows installer `TixTab-0.3.11-lite-setup-x64.exe`, then launch TixTab from the desktop or Start menu. Basic PDF features need no Node.js or Python. The installer supports upgrades, an optional desktop shortcut, and an unchecked PDF association option. Windows asks you to confirm the default PDF app in Settings.
 2. Open PDFs in tabs, or drop a PDF and choose to open it in new tabs or insert all/selected pages after the current page. Drop PNG/JPEG/WebP/GIF/BMP/AVIF/SVG files to insert image objects.
 3. For local AI, open **Settings → Local model library**, download the models you need, and click **Set up** to prepare managed Python and optional acceleration/speech dependencies.
 4. Switch the interface language in Settings. English, offline Chinese Pinyin, LaTeX and voice keyboard modes are included. The compact key layout includes Ctrl, Tab and Esc; tap Ctrl then A/X/C/V/Z/Y to edit. Voice input supports Chinese/English, a live waveform and local engines, and inserts at the current text caret.
 
 ## Features
+
+- The Codex Agent can review and undo project edits in batches. Equations retain their aspect ratio, and erasing ink over a picture uses a screen-distance threshold to protect the image. [0.3.11 release notes](docs/releases/0.3.11.md).
 
 - Camera capture with device switching, rotation/mirroring, movable crop selections and copy/insert. Optional touch mode enables one-finger editing and two-finger navigation. Presentation supports score seeking and smooth system following. [0.3.10 release notes](docs/releases/0.3.10.md).
 
@@ -56,6 +58,7 @@ Supports Surface Pen.
 - Text selection/copy, translation, OCR and TTS; local models plus web/LLM API providers.
 - Chinese/English dictation with a waveform: SenseVoiceSmall, Whisper small or Windows recognition. Choose a microphone in Voice settings; the saved selection is shared by all three engines.
 - Zotero local-library integration and an experimental reading assistant with ChatGPT account or OpenAI-compatible LLM API mode, page/file attachments, a detachable native window, and SVG generation/preview/insertion. API usage is billed separately; configure it under Account and model.
+- In the Windows reading assistant, select **Agent** to sign in separately with the bundled Codex CLI. It can search project text and OCR, compose pages, drafts, images, review notes and ink into custom contact sheets, and insert a sheet into the project. Review a batch of edits, choose how to resolve any conflicts, then apply or undo it in one step. The folder button opens its private Python working directory at `%APPDATA%\surfacetab\codex-agent\python-repository` by default.
 
 ## Notes
 

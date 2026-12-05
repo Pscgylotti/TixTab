@@ -1,15 +1,8 @@
-import {
-  hitImage,
-  hitStroke,
-  type Notebook,
-  type Page,
-  type PlacedImage,
-  type Point,
-  type Stroke,
-} from './model';
+import { type Notebook, type Page, type PlacedImage, type Point, type Stroke } from './model';
 import { cullingInkBounds } from './ink';
 import { removePageImages } from './pageLayers';
-import { SpatialIndex, imageBounds, sweptBounds } from './spatialIndex';
+import { SpatialIndex, imageBounds } from './spatialIndex';
+import { PageEraseMarks } from './pageEraseMarks';
 import {
   editablePages,
   replaceEditablePage,
@@ -26,8 +19,7 @@ interface EraseTarget {
   hit: PaperHit;
   ink: SpatialIndex<Stroke>;
   objects: SpatialIndex<PlacedImage>;
-  strokes: Map<string, Stroke>;
-  images: Map<string, PlacedImage>;
+  marks: PageEraseMarks;
 }
 
 /** Gesture-owned indexes and marks. No page mutations or image decoding while
@@ -39,7 +31,14 @@ export class ScratchEraseSession {
     private viewport?: DOMRect,
   ) {}
 
-  sample(source: Page, origin: DOMRect, from: Point, to: Point, radius: number) {
+  sample(
+    source: Page,
+    origin: DOMRect,
+    from: Point,
+    to: Point,
+    radius: number,
+    protectionCss = (96 * 0.8) / 2.54,
+  ) {
     const sx = origin.width / source.width,
       sy = origin.height / source.height;
     if (!(sx > 0 && sy > 0) || radius <= 0) return;
@@ -53,8 +52,7 @@ export class ScratchEraseSession {
             hit,
             ink: new SpatialIndex(cullingInkBounds),
             objects: new SpatialIndex<PlacedImage>(imageBounds),
-            strokes: new Map(),
-            images: new Map(),
+            marks: new PageEraseMarks(),
           };
           target.ink.update(hit.page.strokes);
           target.objects.update(hit.page.images);
@@ -69,20 +67,17 @@ export class ScratchEraseSession {
         const start = local(a),
           end = local(b),
           r = radius * sx * scale;
-        const box = sweptBounds(start, end, r);
-        for (const s of target.ink.search(box, false))
-          if (!target.strokes.has(s.id) && hitStroke(s, start, end, r))
-            // Keep one stable highlight per hit so its outline/path is cached
-            // across animation frames rather than regenerated for every sample.
-            target.strokes.set(s.id, {
-              ...s,
-              tool: 'ballpoint',
-              color: '#e05b62',
-              size: s.size + 3 * scale,
-            });
-        for (const image of target.objects.search(box, false))
-          if (!target.images.has(image.id) && hitImage(image, start, end, r))
-            target.images.set(image.id, image);
+        const { marks, ink, objects } = target;
+        marks.sample(
+          hit.page,
+          start,
+          end,
+          r,
+          3 * scale,
+          protectionCss * scale,
+          (box) => ink.search(box, false),
+          (box) => objects.search(box, false),
+        );
       });
     if (this.viewport)
       visitPaperSegments(
@@ -98,11 +93,11 @@ export class ScratchEraseSession {
 
   preview(): ErasePreview[] {
     return [...this.targets.values()]
-      .filter((t) => t.strokes.size || t.images.size)
+      .filter((t) => t.marks.strokes.size || t.marks.images.size)
       .map((t) => ({
         ...t.hit,
-        strokes: [...t.strokes.values()],
-        images: [...t.images.values()],
+        strokes: [...t.marks.strokes.values()],
+        images: [...t.marks.images.values()],
         occluders: this.hits.slice(0, this.hits.indexOf(t.hit)).map((h) => h.rect),
       }));
   }
@@ -116,11 +111,11 @@ export class ScratchEraseSession {
     }
     let next = notebook;
     for (const t of this.targets.values()) {
-      if (!t.strokes.size && !t.images.size) continue;
+      if (!t.marks.strokes.size && !t.marks.images.size) continue;
       const p = pages.get(t.hit.page.id)!;
       next = replaceEditablePage(next, {
-        ...removePageImages(p, [...t.images.keys()]),
-        strokes: p.strokes.filter((s) => !t.strokes.has(s.id)),
+        ...removePageImages(p, [...t.marks.images.keys()]),
+        strokes: p.strokes.filter((s) => !t.marks.strokes.has(s.id)),
       });
     }
     return next;

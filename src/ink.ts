@@ -123,22 +123,20 @@ export function cullingInkBounds(stroke: Stroke): Bounds {
     ? { minX: 0, minY: 0, maxX: 0, maxY: 0 }
     : { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
 }
+export function committedInkShape(stroke: Stroke) {
+  let shape = shapes.get(stroke);
+  if (!shape) {
+    shape = new Path2D(finalInkPath(stroke));
+    shapes.set(stroke, shape);
+  }
+  return shape;
+}
 export function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, completed = false) {
   ctx.save();
   ctx.fillStyle = stroke.color;
   ctx.globalAlpha = stroke.tool === 'highlighter' ? 0.28 : stroke.tool === 'pencil' ? 0.65 : 1;
-  let shape = completed ? shapes.get(stroke) : undefined;
-  if (!shape) {
-    if (completed) {
-      shape = new Path2D(finalInkPath(stroke));
-      shapes.set(stroke, shape);
-    } else {
-      // The live stroke is rebuilt every frame: add its outline directly, at the
-      // committed path's two-decimal precision, without formatting and parsing text.
-      shape = new Path2D();
-      inkCurve(outline(stroke), shape);
-    }
-  }
+  const shape = completed ? committedInkShape(stroke) : new Path2D();
+  if (!completed) inkCurve(outline(stroke), shape);
   ctx.fill(shape);
   ctx.restore();
 }

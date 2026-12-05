@@ -430,6 +430,9 @@ export default function WorkspaceManager({
                   <div className="workspace-document-actions">
                     <select
                       aria-label={tr('文档分组 {0}', d.name)}
+                      title={
+                        folders.find((folder) => folder.id === d.folderId)?.name || tr('未分组')
+                      }
                       value={d.folderId ?? ''}
                       disabled={busy}
                       onChange={(e) =>

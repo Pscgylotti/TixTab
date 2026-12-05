@@ -13,11 +13,13 @@ import { splitPdfZip } from './splitPdfClient';
 import { t, useLocale } from './i18n';
 import { pdfEditErrors } from './pdfNativeTypes';
 import './pageEditing.css';
+import { pageActionIndices, pageNumberRanges } from './pageSelection';
 export default function PageOperationsDialog({
   notebook,
   pdf,
   index,
   action,
+  selectedIds = [],
   onApply,
   onClose,
 }: {
@@ -25,11 +27,17 @@ export default function PageOperationsDialog({
   pdf: PDFDocumentProxy | null;
   index: number;
   action: PageAction;
+  selectedIds?: string[];
   onApply: (next: Notebook) => void;
   onClose: () => void;
 }) {
   useLocale();
-  const [scope, setScope] = useState('current'),
+  const selectedIndices = pageActionIndices(
+    notebook.pages.map((p) => p.id),
+    selectedIds,
+    true,
+  );
+  const [scope, setScope] = useState(selectedIds.length ? 'selected' : 'current'),
     [range, setRange] = useState(''),
     [angle, setAngle] = useState(0);
   const [picking, setPicking] = useState(false);
@@ -56,7 +64,12 @@ export default function PageOperationsDialog({
     setError('');
     setProgress('');
     try {
-      const indices = scopePages(scope, range, index, notebook.pages.length);
+      const indices =
+        scope === 'selected'
+          ? selectedIndices
+          : scopePages(scope, range, index, notebook.pages.length);
+      if (!indices.length || (scope === 'selected' && indices.length !== selectedIds.length))
+        throw Error('page-range');
       if (action === 'split') {
         const ids = new Set(indices.map((i) => notebook.pages[i].id));
         const selection = {
@@ -140,11 +153,15 @@ export default function PageOperationsDialog({
           <label>
             {t('作用范围')}
             <select value={scope} disabled={busy} onChange={(e) => setScope(e.target.value)}>
+              {selectedIds.length > 0 && (
+                <option value="selected">{t('所选页面（{0} 页）', selectedIndices.length)}</option>
+              )}
               <option value="current">{t('当前页（第 {0} 页）', index + 1)}</option>
               <option value="all">{t('全文')}</option>
               <option value="range">{t('指定页面')}</option>
             </select>
           </label>
+          {scope === 'selected' && <p>{t('已选页码：{0}', pageNumberRanges(selectedIndices))}</p>}
           {scope === 'range' && (
             <label>
               {t('页码范围')}

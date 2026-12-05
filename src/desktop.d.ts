@@ -1,6 +1,23 @@
 interface Window {
   surfaceDesktop?: {
     systemLanguages?: readonly string[];
+    screenCssPixelsPerInch?: (screenX: number, screenY: number) => number;
+    projectDrag?: {
+      begin: (region: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        workBottom: number;
+      }) => Promise<{ ok: boolean; token?: string }>;
+      drop: (token: string, name: string, data: string) => Promise<{ ok: boolean }>;
+      release: (token: string) => Promise<unknown>;
+    };
+    captureDrag?: {
+      prepare: (image: string, locale: string) => Promise<{ ok: boolean; token?: string }>;
+      start: (token: string) => Promise<{ ok: boolean; action?: 'cancel' | 'insert' | 'external' }>;
+      release: (token: string) => Promise<unknown>;
+    };
     setUiScale?: (value: number) => boolean;
     penHaptics?: {
       run: (
@@ -44,6 +61,7 @@ interface Window {
       ) => Promise<{ ok: boolean; data?: any; error?: string; hresult?: string }>;
     };
     chatgpt?: import('./chatgpt').ChatBridge;
+    codexAgent?: import('./codexAgent').AgentBridge;
     zotero?: import('./zotero').ZoteroBridge;
     caches?: import('./cacheLibrary').CacheLibraryBridge;
     models?: import('./modelLibrary').ModelLibraryBridge;
@@ -66,6 +84,7 @@ interface Window {
     startNativeTexo: () => Promise<{ available: boolean }>;
     toggleFullscreen: () => Promise<boolean>;
     fullscreenState?: (active?: boolean) => Promise<boolean>;
+    setFullscreenKeepAwake?: (enabled: boolean) => Promise<boolean>;
     penTailVoice?: {
       configure: (enabled: boolean) => Promise<{ ok: boolean; error?: string }>;
       onPress: (callback: (gesture?: 'press' | 'send') => void) => () => void;

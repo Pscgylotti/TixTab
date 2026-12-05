@@ -31,7 +31,7 @@ async function selection(page: Page, open = true) {
     });
   await page
     .locator('.selection-actions')
-    .getByRole('button', { name: '翻译', exact: true })
+    .getByRole('button', { name: '翻译设置', exact: true })
     .click();
   await page.getByRole('button', { name: '翻译后端设置' }).click();
 }

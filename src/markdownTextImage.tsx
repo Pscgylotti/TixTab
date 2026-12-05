@@ -1,7 +1,8 @@
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import type { TextBox } from './model';
-import TextMarkdown from './TextMarkdown';
+import TextMarkdown, { fitMarkdownMath } from './TextMarkdown';
+import { canvasPngDataUrl } from './canvasPng';
 import { sanitizeSvg, svgImage, type ImportedImage } from './svgImport';
 /** Project the browser's formatted text layout to SVG text, preserving sharp zoom. */
 export async function markdownTextImage(box: TextBox): Promise<ImportedImage> {
@@ -10,11 +11,10 @@ export async function markdownTextImage(box: TextBox): Promise<ImportedImage> {
     position: 'fixed',
     left: '-10000px',
     top: '0',
-    width: '840px',
-    padding: '16px',
-    boxSizing: 'content-box',
+    width: (box.layoutWidth ?? 436) * 2 + 'px',
+    padding: Math.min(16, (box.layoutWidth ?? 436) / 4) + 'px',
+    boxSizing: 'border-box',
     pointerEvents: 'none',
-    visibility: 'hidden',
   });
   host.setAttribute('aria-hidden', 'true');
   document.body.append(host);
@@ -22,11 +22,27 @@ export async function markdownTextImage(box: TextBox): Promise<ImportedImage> {
   const namespace = 'http://www.w3.org/2000/svg';
   try {
     flushSync(() => root.render(<TextMarkdown box={{ ...box, fontSize: box.fontSize * 2 }} />));
+    host.getBoundingClientRect();
     await document.fonts.ready;
+    fitMarkdownMath(host);
     const origin = host.getBoundingClientRect(),
       width = Math.ceil(origin.width),
       height = Math.ceil(host.scrollHeight);
     if (height > 8100 || width * height > 8_000_000) throw Error('text-large');
+    if (host.querySelector('.katex')) {
+      // KaTeX uses rules, SVG paths and positioned glyphs that text runs alone cannot reproduce.
+      const { default: html2canvas } = await import('html2canvas');
+      const canvas = await html2canvas(host, {
+        backgroundColor: null,
+        logging: false,
+        scale: Math.min(2, Math.sqrt(8_000_000 / (width * height))),
+      });
+      try {
+        return { data: await canvasPngDataUrl(canvas), width, height, textBox: { ...box } };
+      } finally {
+        canvas.width = canvas.height = 0;
+      }
+    }
     const svg = document.createElementNS(namespace, 'svg');
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     const append = (tag: string, values: Record<string, string | number>, content?: string) => {

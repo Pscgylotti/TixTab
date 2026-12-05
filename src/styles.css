@@ -252,13 +252,14 @@ input[type='range']:not(.excalidraw *)::-webkit-slider-thumb {
   min-height: 0;
 }
 .sidebar {
+  --sidebar-padding-x: 12px;
   width: 208px;
   background: var(--surface-chrome);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  padding: 0 12px;
+  padding: 0 var(--sidebar-padding-x);
 }
 .sidebar-heading {
   display: flex;
@@ -812,6 +813,27 @@ input[type='range']:not(.excalidraw *)::-webkit-slider-thumb {
 .insert-dock {
   left: 20px;
   padding: 4px;
+}
+.insert-dock button > span,
+.insert-dock > div {
+  display: none;
+}
+.canvas-container > .insert-dock {
+  display: grid;
+  grid-template-columns: repeat(3, 42px);
+  gap: 2.4px;
+  padding: 3.2px;
+}
+.canvas-container > .insert-dock button {
+  width: 42px;
+  min-width: 42px;
+  height: 38.4px;
+  min-height: 38.4px;
+  padding: 3.2px 4.8px;
+}
+.canvas-container > .insert-dock svg {
+  width: 16px;
+  height: 16px;
 }
 .insert-dock button {
   flex-direction: column;

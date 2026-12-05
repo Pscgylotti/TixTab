@@ -9,6 +9,15 @@ export interface ChatImageAttachment {
   image: string;
 }
 
+export function pastedImageFiles(data: DataTransfer): File[] {
+  const files = Array.from(data.files).filter((f) => f.type.startsWith('image/'));
+  if (files.length) return files;
+  return Array.from(data.items)
+    .filter((i) => i.kind === 'file' && i.type.startsWith('image/'))
+    .map((i) => i.getAsFile())
+    .filter((f): f is File => !!f);
+}
+
 /** Parse a bounded, ordered set without expanding arbitrary ranges. */
 export function attachmentPages(value: string, count: number): number[] {
   const result = new Set<number>();
@@ -35,10 +44,15 @@ export function checkChatImages(images: string[]) {
 
 /** Normalize uploads to bounded JPEG vision input; never send raw SVG to a provider. */
 export async function chatImage(file: File): Promise<ChatImageAttachment> {
-  if (!isImageFile(file) || file.size > 32_000_000) throw Error('image-invalid');
-  const url = /\.svg$/i.test(file.name)
-    ? sanitizeSvg(await file.text()).dataURL
-    : URL.createObjectURL(file);
+  if (
+    (!isImageFile(file) && !/^image\/(png|jpeg|webp|gif|bmp|avif|svg\+xml)$/i.test(file.type)) ||
+    file.size > 32_000_000
+  )
+    throw Error('image-invalid');
+  const url =
+    /\.svg$/i.test(file.name) || file.type === 'image/svg+xml'
+      ? sanitizeSvg(await file.text()).dataURL
+      : URL.createObjectURL(file);
   const image = new Image();
   const canvas = document.createElement('canvas');
   try {
@@ -57,7 +71,7 @@ export async function chatImage(file: File): Promise<ChatImageAttachment> {
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
     const data = canvas.toDataURL('image/jpeg', 0.88);
     if (data.length > 3_000_000) throw Error(t('图片过大，请缩小后重试。'));
-    return { id: crypto.randomUUID(), name: file.name.slice(0, 160), image: data };
+    return { id: crypto.randomUUID(), name: file.name.slice(0, 160) || t('图片'), image: data };
   } finally {
     canvas.width = canvas.height = 0;
     if (url.startsWith('blob:')) URL.revokeObjectURL(url);

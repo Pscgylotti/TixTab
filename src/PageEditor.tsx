@@ -37,8 +37,6 @@ import { inkLayerIndex, reorderPageLayers, removePageImages } from './pageLayers
 import { t as tr, useLocale } from './i18n';
 import { performanceLedger, performanceOutcome, type PerformanceFinish } from './performanceLedger';
 import {
-  hitStroke,
-  hitImage,
   isEraser,
   isPicture,
   uid,
@@ -52,11 +50,12 @@ import { finalInkPath, cullingInkBounds, inkPaperRadius } from './ink';
 import { paintLiveInk, releaseLiveInk } from './liveInk';
 import { InkSampleClock } from './inkSampling';
 import { savedInkSize } from './inkPreferences';
-import { eraserPaperRadius } from './eraserRadius';
+import { eraserPaperRadius, inkProtectionScreenRadius } from './eraserRadius';
 import type { ForegroundClip } from './foregroundViewport';
 import { useForegroundViewport } from './useForegroundViewport';
 import { CommittedInk, committedInkRatio } from './committedInk';
-import { SpatialIndex, imageBounds, sweptBounds } from './spatialIndex';
+import { SpatialIndex, imageBounds } from './spatialIndex';
+import { PageEraseMarks } from './pageEraseMarks';
 import type { PenDiagnostic } from './PdfSurface';
 import ObjectLayer from './ObjectLayer';
 import GroupHierarchy from './GroupHierarchy';
@@ -351,11 +350,7 @@ function PageEditor({
   const pageRef = useRef(page);
   pageRef.current = page;
   const stroke = useRef<Stroke | null>(null),
-    erased = useRef<{
-      strokes: Set<string>;
-      images: Set<string>;
-      highlights: Map<string, Stroke>;
-    } | null>(null),
+    erased = useRef<PageEraseMarks | null>(null),
     eraseLast = useRef<Point | null>(null),
     drawingPointer = useRef<number | null>(null);
   const pressureMapper = useRef(getPressureMapper());
@@ -477,15 +472,13 @@ function PageEditor({
           finish?.();
           return;
         } else if (pending) {
-          showPending([...pending.images]);
+          showPending([...pending.images.keys()]);
           setPendingCount(pending.images.size + pending.strokes.size);
         } else {
           showPending([]);
           setPendingCount(0);
         }
-        const strokes = stroke.current
-          ? [stroke.current]
-          : [...(pending?.highlights.values() ?? [])];
+        const strokes = stroke.current ? [stroke.current] : [...(pending?.strokes.values() ?? [])];
         if (routeStroke && root.current && stroke.current) {
           routeStroke.preview(
             pageRef.current,
@@ -521,25 +514,29 @@ function PageEditor({
     const p = point(e, bounds);
     if (erased.current) {
       const from = eraseLast.current ?? p,
-        radius = eraserRadiusAt(e),
-        box = sweptBounds(from, p, radius);
+        radius = eraserRadiusAt(e);
       if (eraseRoute.current) {
-        eraseRoute.current.sampleErase(pageRef.current, from, p, radius, bounds);
+        eraseRoute.current.sampleErase(
+          pageRef.current,
+          from,
+          p,
+          radius,
+          bounds,
+          inkProtectionScreenRadius(e),
+        );
       } else {
-        for (const s of committed.current!.candidates(pageRef.current.strokes, box))
-          if (!erased.current.strokes.has(s.id) && hitStroke(s, from, p, radius)) {
-            erased.current.strokes.add(s.id);
-            erased.current.highlights.set(s.id, {
-              ...s,
-              tool: 'ballpoint',
-              color: '#e05b62',
-              size: s.size + 3,
-            });
-          }
-        imageIndex.current!.update(pageRef.current.images);
-        for (const image of imageIndex.current!.search(box, false))
-          if (!erased.current.images.has(image.id) && hitImage(image, from, p, radius))
-            erased.current.images.add(image.id);
+        const current = pageRef.current;
+        imageIndex.current!.update(current.images);
+        erased.current.sample(
+          current,
+          from,
+          p,
+          radius,
+          3,
+          (inkProtectionScreenRadius(e) * current.width) / bounds.width,
+          (box) => committed.current!.candidates(current.strokes, box),
+          (box) => imageIndex.current!.search(box, false),
+        );
       }
       eraseLast.current = p;
     } else if (stroke.current) stroke.current.points.push(p);
@@ -587,7 +584,7 @@ function PageEditor({
     previewEraser(e.nativeEvent);
     if (tool === 'eraser' || isEraser(e)) {
       eraseRoute.current = routeStroke;
-      erased.current = { strokes: new Set(), images: new Set(), highlights: new Map() };
+      erased.current = new PageEraseMarks();
       eraseLast.current = point(e.nativeEvent);
     } else stroke.current = { id: uid(), tool, color, size, points: [] };
     sample(e.nativeEvent);
@@ -634,7 +631,7 @@ function PageEditor({
       } else if (erased.current && (erased.current.strokes.size || erased.current.images.size)) {
         const pending = erased.current;
         onChange({
-          ...removePageImages(pageRef.current, [...pending.images]),
+          ...removePageImages(pageRef.current, [...pending.images.keys()]),
           strokes: pageRef.current.strokes.filter((s) => !pending.strokes.has(s.id)),
         });
       }

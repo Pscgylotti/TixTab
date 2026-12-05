@@ -31,7 +31,7 @@ export default function ClipboardShelfButton({
   disabled: boolean;
   onError: (text: string) => void;
 }) {
-  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setAnchor(null), []);
   const [snapshot, setSnapshot] = useState<ClipboardSnapshot>({
     entries: [],
@@ -79,7 +79,7 @@ export default function ClipboardShelfButton({
         onClick={(event) => {
           if (anchor) close();
           else {
-            setAnchor(event.currentTarget.getBoundingClientRect());
+            setAnchor(event.currentTarget);
             setOffset(0);
             void readCurrentClipboard();
           }

@@ -25,7 +25,7 @@ export default function PdfTextLayer({
 }) {
   const root = useRef<HTMLDivElement>(null);
   const nativeRoot = useRef<HTMLDivElement>(null);
-  const selecting = useRef<{ id: number; anchor: GlyphHit } | null>(null);
+  const selecting = useRef<{ id: number; anchor: GlyphHit; focus: GlyphHit } | null>(null);
   const [preview, setPreview] = useState<DOMRect | null>(null);
   const hoverFrame = useRef(0);
   const hidePreview = () => {
@@ -33,6 +33,15 @@ export default function PdfTextLayer({
     hoverFrame.current = 0;
     setPreview(null);
   };
+  function extendSelection(e: React.PointerEvent<HTMLDivElement>) {
+    const session = selecting.current;
+    if (!session || session.id !== e.pointerId) return;
+    const hit = glyphAtPoint(e.currentTarget, e.clientX, e.clientY, false, session.focus);
+    if (hit) {
+      session.focus = hit;
+      selectGlyphs(session.anchor, hit);
+    }
+  }
   useEffect(() => {
     const hide = () => hidePreview();
     window.addEventListener('scroll', hide, true);
@@ -83,7 +92,7 @@ export default function PdfTextLayer({
           e.preventDefault();
           e.stopPropagation();
           e.currentTarget.setPointerCapture(e.pointerId);
-          selecting.current = { id: e.pointerId, anchor: hit };
+          selecting.current = { id: e.pointerId, anchor: hit, focus: hit };
           selectGlyphs(hit, hit);
         }}
         onPointerMove={(e) => {
@@ -114,14 +123,12 @@ export default function PdfTextLayer({
           }
           if (session.id !== e.pointerId) return;
           e.preventDefault();
-          const hit = glyphAtPoint(e.currentTarget, e.clientX, e.clientY);
-          if (hit) selectGlyphs(session.anchor, hit);
+          extendSelection(e);
         }}
         onPointerUp={(e) => {
           const session = selecting.current;
           if (session?.id !== e.pointerId) return;
-          const hit = glyphAtPoint(e.currentTarget, e.clientX, e.clientY);
-          if (hit) selectGlyphs(session.anchor, hit);
+          extendSelection(e);
           selecting.current = null;
         }}
         onPointerCancel={() => {

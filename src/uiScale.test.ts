@@ -6,6 +6,26 @@ afterEach(() => vi.unstubAllGlobals());
 beforeEach(() => vi.resetModules());
 
 describe('interface scaling uses native Chromium zoom', () => {
+  it('converts monitor density to CSS pixels at the current UI zoom and updates after a display change', () => {
+    let bridge: any;
+    let update!: (event: unknown, displays: unknown[]) => void;
+    let zoom = 2;
+    const monitor = { x: -800, y: 0, width: 800, height: 600, dipPerInch: 108 };
+    runInNewContext(readFileSync('electron/preload.cjs', 'utf8'), {
+      process: { platform: 'win32', argv: ['--tixtab-ink-displays=' + JSON.stringify([monitor])] },
+      require: () => ({
+        webFrame: { getZoomFactor: () => zoom },
+        contextBridge: { exposeInMainWorld: (_: string, api: unknown) => (bridge = api) },
+        ipcRenderer: { on: (_: string, listener: typeof update) => (update = listener) },
+      }),
+    });
+    expect(bridge.screenCssPixelsPerInch(-1, 100)).toBe(54);
+    expect(bridge.screenCssPixelsPerInch(0, 100)).toBe(48);
+    zoom = 0.75;
+    update({}, [{ ...monitor, dipPerInch: 120 }]);
+    expect(bridge.screenCssPixelsPerInch(-1, 100)).toBe(160);
+  });
+
   it('maps the 2.0 baseline to 100% and rejects unsafe preload values', () => {
     const zoom = vi.fn();
     let bridge: any;

@@ -42,6 +42,39 @@ function fixture() {
   return { n, pdf, scratch, other, pdfRect, scratchRect, hits };
 }
 describe('cross-sheet erasing', () => {
+  it('protects pictures at the same screen distance on differently zoomed sheets, before and after touching ink', () => {
+    const guard = (106.4 * 0.8) / 2.54;
+    for (const zoom of [0.5, 1, 2.5]) {
+      for (const alreadyHit of [false, true]) {
+        const page = blankPage(400, 400);
+        page.images = [
+          { id: 'photo', kind: 'image', data: '', x: 0, y: 0, width: 400, height: 400 },
+        ];
+        page.strokes = [
+          {
+            ...stroke('ink', 100, 100),
+            tool: 'ballpoint',
+            size: 2,
+            points: [
+              [30, 100, 1],
+              [280, 100, 1],
+            ],
+          },
+        ];
+        const sheet = rect(0, 0, 400 * zoom, 400 * zoom);
+        const session = new ScratchEraseSession([{ page, rect: sheet }]);
+        const sample = (y: number, radius: number) =>
+          session.sample(page, sheet, [100, y, 1], [100, y, 1], radius, guard);
+        if (alreadyHit) sample(100, 5);
+        sample(101 + (guard - 1) / zoom, 0.5);
+        expect(session.preview().flatMap((entry) => entry.images)).toHaveLength(0);
+        sample(101 + (guard + 1) / zoom, 0.5);
+        expect(session.preview().flatMap((entry) => entry.images.map((image) => image.id))).toEqual(
+          ['photo'],
+        );
+      }
+    }
+  });
   for (const reverse of [false, true])
     it(`routes ${reverse ? 'scratch to PDF' : 'PDF to scratch'} as one immutable transaction`, () => {
       const f = fixture(),
@@ -95,13 +128,14 @@ describe('cross-sheet erasing', () => {
     const f = fixture();
     f.pdf.images = [{ id: 'a', kind: 'text', data: '', x: 80, y: 45, width: 5, height: 10 }];
     f.pdf.inkLayer = 1;
-    f.scratch.images = [{ id: 'b', kind: 'sketch', data: '', x: 250, y: 95, width: 5, height: 10 }];
+    f.scratch.images = [{ id: 'b', kind: 'image', data: '', x: 250, y: 95, width: 5, height: 10 }];
     const session = new ScratchEraseSession(f.hits);
     session.sample(f.pdf, f.pdfRect, [75, 50, 0.5], [140, 50, 0.5], 2);
     const next = session.apply(f.n);
     expect(next.pages[0].images).toEqual([]);
     expect(next.pages[0].inkLayer).toBe(0);
-    expect(next.scratchPapers![0].page.images).toEqual([]);
+    expect(next.scratchPapers![0].page.images).toEqual(f.scratch.images);
+    expect(next.scratchPapers![0].page.strokes).not.toContain(f.scratch.strokes[0]);
   });
 
   it('discards stale marks after undo or concurrent changes instead of partially applying', () => {

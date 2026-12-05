@@ -1,0 +1,444 @@
+[
+  {
+    "type": "function",
+    "name": "workspace",
+    "description": "List TixTab workspace documents, folder names, page counts and last modification. Filter by title.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "document",
+    "description": "Read page and draft IDs, bookmarks and page resource counts in the document.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "description": "Document ID from workspace; omit for current document."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "search",
+    "description": "Search native PDF text, text/formula objects and existing OCR indexes. Includes drafts. Returns source page IDs, snippets and locations.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "description": "Document ID from workspace; omit for current document."
+        },
+        "query": {
+          "type": "string"
+        },
+        "startPage": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": ["query"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "page",
+    "description": "Read text, formulas, review notes, stored OCR and identify image/score resources for a page or draft.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "resourceOffset": { "type": "integer", "minimum": 0 },
+        "documentId": {
+          "type": "string",
+          "description": "Document ID from workspace; omit for current document."
+        },
+        "pageId": {
+          "type": "string",
+          "description": "Stable ID of a page or draft; see document."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["pageId"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "page_image",
+    "description": "See a rendered image of the page with its annotations.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "description": "Document ID from workspace; omit for current document."
+        },
+        "pageId": {
+          "type": "string",
+          "description": "Stable ID of a page or draft; see document."
+        }
+      },
+      "required": ["pageId"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "export_resource",
+    "description": "Copy original PDF, annotated page JPEG, placed image or recognized score JSON into the Python repository and return its relative filename.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "description": "Document ID from workspace; omit for current document."
+        },
+        "pageId": {
+          "type": "string",
+          "description": "Stable ID of a page or draft; see document."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["pdf", "page_image", "image", "score"]
+        },
+        "objectId": {
+          "type": "string"
+        }
+      },
+      "required": ["kind"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "apply_edits",
+    "description": "Propose an ordered atomic batch at the revision from document. For a solution or article on a new page, use insert_page with newPageRef followed by insert_text targeting that alias with format markdown. Keep headings, paragraphs, inline $math$ and display $$ delimiters on separate lines for display equations in one editable Markdown block. For separately editable equations use insert_formula. On a fresh page omit region to flow text and formula blocks in order with shared margins, spacing and a default fontSize of 14 page units. A supplied region is a top-left bounding box for text and equations, with proportional downscaling only. Read the page or render_sheet to inspect the result. Use pdf_images drawing IDs for PDF edits and page object IDs for project objects or ink. The user can enable automatic approval for conflict-free batches. The receipt lists IDs, affected pages and new revision. Retry the identical batch with the same batchId.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "batchId": {
+          "type": "string"
+        },
+        "edits": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "add_note",
+                  "update_note",
+                  "remove_note",
+                  "add_bookmark",
+                  "set_paper",
+                  "insert_sheet",
+                  "insert_page",
+                  "duplicate_page",
+                  "delete_page",
+                  "move_page",
+                  "insert_text",
+                  "update_text",
+                  "insert_formula",
+                  "update_formula",
+                  "insert_image",
+                  "update_image",
+                  "delete_image",
+                  "add_ink",
+                  "update_ink",
+                  "delete_ink",
+                  "remove_pdf_image",
+                  "replace_pdf_image"
+                ]
+              },
+              "pageId": {
+                "type": "string",
+                "description": "Target page, anchor for insert_page, source for duplicate_page, or earlier newPageRef."
+              },
+              "newPageRef": {
+                "type": "string",
+                "description": "Batch-local alias for the new or duplicated page."
+              },
+              "anchorId": {
+                "type": "string",
+                "description": "Destination anchor page for move_page."
+              },
+              "position": {
+                "type": "string",
+                "enum": ["before", "after"],
+                "description": "Relative to anchor. Default after."
+              },
+              "format": {
+                "type": "string",
+                "enum": ["plain", "markdown"],
+                "description": "Editable body text format. Markdown supports headings, lists, inline math and display equations. Use update_text with objectId to revise or reflow an existing text block."
+              },
+              "latex": {
+                "type": "string",
+                "description": "Editable LaTeX source without surrounding dollar delimiters."
+              },
+              "objectId": {
+                "type": "string",
+                "description": "Target an existing project picture, formula or text box."
+              },
+              "sourceObjectId": {
+                "type": "string",
+                "description": "Use this project's PNG/JPEG object as replacement or insertion source, or supply assetId."
+              },
+              "rotation": { "type": "integer", "enum": [0, 90, 180, 270] },
+              "crop": {
+                "type": "object",
+                "description": "Crop of the original image, normalized coordinates 0–1. region controls final placement and stretch.",
+                "properties": {
+                  "x": { "type": "number" },
+                  "y": { "type": "number" },
+                  "width": { "type": "number" },
+                  "height": { "type": "number" }
+                },
+                "required": ["x", "y", "width", "height"],
+                "additionalProperties": false
+              },
+              "drawingId": {
+                "type": "string",
+                "description": "PDF drawing ID from pdf_images at the supplied revision. Only this occurrence is edited."
+              },
+              "allowStencil": {
+                "type": "boolean",
+                "description": "Explicitly target a painted stencil or mask after inspecting its references and preview."
+              },
+              "strokeId": { "type": "string" },
+              "tool": { "type": "string", "enum": ["pen", "pencil", "ballpoint", "highlighter"] },
+              "color": { "type": "string", "description": "Ink color #RRGGBB." },
+              "size": { "type": "number", "exclusiveMinimum": 0, "maximum": 100 },
+              "fontSize": {
+                "type": "number",
+                "minimum": 8,
+                "maximum": 72,
+                "description": "Base font size in page units for insert_text, insert_formula and update_formula. Omit for consistent body and math sizing."
+              },
+              "points": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32000,
+                "items": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": { "type": "number" }
+                },
+                "description": "Points [x,y,pressure] in page units with pressure 0–1, replaces the stroke path."
+              },
+              "noteId": {
+                "type": "string"
+              },
+              "assetId": {
+                "type": "string",
+                "description": "Asset ID returned by render_sheet. Use for insert_sheet, insert_image, update_image or replace_pdf_image."
+              },
+              "text": {
+                "type": "string"
+              },
+              "region": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "width": {
+                    "type": "number"
+                  },
+                  "height": {
+                    "type": "number"
+                  }
+                },
+                "required": ["x", "y", "width", "height"],
+                "additionalProperties": false
+              },
+              "paper": {
+                "type": "string",
+                "enum": ["plain", "dots", "grid", "lines", "fine-grid"]
+              }
+            },
+            "required": ["op", "pageId"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["documentId", "revision", "batchId", "edits"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "read_ink",
+    "description": "Read the editable path, pressure and pen settings from a project ink stroke. Use offset to read additional points.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "documentId": { "type": "string" },
+        "pageId": { "type": "string" },
+        "strokeId": { "type": "string" },
+        "offset": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["pageId", "strokeId"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "pdf_images",
+    "description": "Audit original PDF image drawing occurrences, placement, pixel dimensions, color space, stencil, masks and shared uses. Lists page and nested Form drawings and annotation appearances. Project objects and handwriting are listed separately by page. Pass drawingId and preview=true to see the image composited with its intrinsic mask in day or night mode. Use render_sheet for an in-page preview.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "documentId": { "type": "string" },
+        "pageId": { "type": "string" },
+        "drawingId": { "type": "string" },
+        "offset": { "type": "integer", "minimum": 0 },
+        "preview": { "type": "boolean" },
+        "night": { "type": "boolean" }
+      },
+      "required": ["pageId"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "render_sheet",
+    "description": "Compose multiple pages, regions or isolated inserted objects/ink strokes into one contact sheet. Page coordinates are document units. Tiles follow array order; choose columns, uniform tile size and gap, or provide per-tile frame (absolute output pixels) for arbitrary positions, sizes and layering. Optionally label each tile. Return the image to the model or write a JPEG to its private Python repository.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string"
+        },
+        "columns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "night": { "type": "boolean", "description": "Use the reader's night palette." },
+        "tileWidth": {
+          "type": "integer",
+          "minimum": 32,
+          "maximum": 2048
+        },
+        "tileHeight": {
+          "type": "integer",
+          "minimum": 32,
+          "maximum": 2048
+        },
+        "gap": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 128
+        },
+        "output": {
+          "type": "string",
+          "enum": ["image", "file"]
+        },
+        "tiles": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "properties": {
+              "pageId": {
+                "type": "string"
+              },
+              "objectIds": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 256,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "region": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "width": {
+                    "type": "number"
+                  },
+                  "height": {
+                    "type": "number"
+                  }
+                },
+                "required": ["x", "y", "width", "height"],
+                "additionalProperties": false
+              },
+              "frame": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "width": {
+                    "type": "number"
+                  },
+                  "height": {
+                    "type": "number"
+                  }
+                },
+                "required": ["x", "y", "width", "height"],
+                "additionalProperties": false
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": ["pageId"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["tiles"],
+      "additionalProperties": false
+    }
+  }
+]

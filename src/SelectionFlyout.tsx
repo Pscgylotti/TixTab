@@ -21,8 +21,6 @@ import {
   setNativeOpusEnabled,
 } from './nativeOpus';
 import { normalizeTranslationText } from './translationText';
-import { translationReady } from './translate';
-import { nativeTexoHealth } from './nativeTexo';
 import { useSpeech } from './useSpeech';
 import { useProviderConfig } from './providerSettings';
 import { ProviderAdvanced } from './ProviderAdvanced';
@@ -77,6 +75,7 @@ export default function SelectionFlyout({
   const [hyMtDevice, setHyMtDevice] = useState(() => loadHyMtDevice());
   const [hyMtOvDevice, setHyMtOvDevice] = useState(() => loadHyMtDevice(true));
   const [expanded, setExpanded] = useState(standalone),
+    [compactTranslation, setCompactTranslation] = useState(false),
     [config, setConfig] = useState(false),
     [translation, setTranslation] = useState(''),
     [target, setTarget] = useState(() => recentTranslationTargets()[0] ?? 'zh-CN'),
@@ -100,28 +99,29 @@ export default function SelectionFlyout({
   } = useSpeech(setStatus);
   const [copied, setCopied] = useState(false);
   const hand = useWritingHand();
-  const { ref, position } = useSelectionPlacement(selection, hand, expanded, open);
+  const { ref, position } = useSelectionPlacement(
+    selection,
+    hand,
+    expanded,
+    open,
+    compactTranslation,
+  );
   const fallback = provider.fallback,
     setFallback = (value: boolean) => patch({ fallback: value });
   const [opusDevice, setOpusDevice] = useState(loadOpusDevice);
   const abort = useRef<AbortController | null>(null);
-  const warmCheck = useRef<AbortController | null>(null);
-  useEffect(() => {
-    warmCheck.current?.abort();
-  }, [provider.type, target]);
   useEffect(() => {
     abort.current?.abort();
-    warmCheck.current?.abort();
     stop();
     setBusy(false);
     setExpanded(standalone);
+    setCompactTranslation(false);
     setTranslation('');
     setStatus('');
   }, [selection.text]);
   useEffect(() => {
     if (!open) {
       abort.current?.abort();
-      warmCheck.current?.abort();
       stop();
       setBusy(false);
     }
@@ -136,7 +136,6 @@ export default function SelectionFlyout({
   }, [standalone, open, onClose]);
   const changeInput = () => {
     abort.current?.abort();
-    warmCheck.current?.abort();
     stop();
     setBusy(false);
     setTranslation('');
@@ -147,10 +146,17 @@ export default function SelectionFlyout({
     setTarget(value);
     rememberTranslationTarget(value);
   };
+  // The standalone panel and selection tools share the last translation direction.
+  const latestTarget = recentTargets[0];
+  useEffect(() => {
+    if (latestTarget && latestTarget !== target) {
+      changeInput();
+      setTarget(latestTarget);
+    }
+  }, [latestTarget]);
   useEffect(
     () => () => {
       abort.current?.abort();
-      warmCheck.current?.abort();
       speechSynthesis?.cancel();
     },
     [],
@@ -224,37 +230,16 @@ export default function SelectionFlyout({
       if (abort.current === controller) setBusy(false);
     }
   };
-  const revealTranslation = async () => {
-    warmCheck.current?.abort();
-    setExpanded(!expanded);
-    if (
-      expanded ||
-      translation ||
-      busy ||
-      !api.ready ||
-      !['local', 'local-native'].includes(provider.type)
-    )
-      return;
-    const controller = new AbortController();
-    warmCheck.current = controller;
-    let ready = translationReady(target);
-    if (!ready && provider.type === 'local-native') {
-      try {
-        const health = await nativeTexoHealth(controller.signal);
-        ready =
-          health.loaded &&
-          health.modelKind?.[0] === 'opus' &&
-          health.modelKind[1] === (target === 'en' ? 'zh-en' : 'en-zh');
-      } catch {
-        /* Do not start a backend merely to expand the flyout. */
-      }
-    }
-    if (ready && !controller.signal.aborted) void translate();
+  const revealTranslation = () => {
+    stop();
+    setExpanded(false);
+    setCompactTranslation(true);
+    void translate();
   };
   return (
     <div
       ref={ref}
-      className={`selection-flyout ${expanded ? 'expanded' : ''} ${standalone ? 'standalone-translation' : ''}`}
+      className={`selection-flyout ${expanded ? 'expanded' : ''} ${standalone ? 'standalone-translation' : ''} ${compactTranslation ? 'compact-translation' : ''}`}
       data-writing-hand={hand}
       data-placement={position.side}
       style={{
@@ -266,50 +251,87 @@ export default function SelectionFlyout({
         maxHeight: position.maxHeight,
       }}
       role="dialog"
-      aria-label={tr(standalone ? '翻译界面' : '划词工具')}
+      aria-label={tr(standalone ? '翻译界面' : compactTranslation ? '划词翻译' : '划词工具')}
       onPointerDown={(e) => {
         e.stopPropagation();
         if ((e.target as HTMLElement).closest('button,a')) e.preventDefault();
       }}
     >
-      <div className="selection-actions">
-        <button title={tr('复制选区')} aria-label={tr('复制选区')} onClick={() => copy(sourceText)}>
-          {copied ? <span className="copy-done">{tr('已复制')}</span> : <Copy size={16} />}
-        </button>
-        <button
-          disabled={!api.ready || (standalone && !sourceText.trim())}
-          onClick={() => (standalone ? void translate() : void revealTranslation())}
-        >
-          <Languages size={16} />
-          {tr('翻译')}
-        </button>
-        <button aria-label={tr('朗读选区')} onClick={() => speak(sourceText)}>
-          <Volume2 size={17} />
-        </button>
-        {speaking && (
-          <>
-            {playbackReady && (
-              <button
-                aria-label={tr(paused ? '继续朗读' : '暂停朗读')}
-                onClick={paused ? resume : pause}
-              >
-                {paused ? <Play size={16} /> : <Pause size={16} />}
-              </button>
-            )}
-            <button aria-label={tr('停止朗读')} onClick={stop}>
-              <Square size={16} />
-            </button>
-          </>
-        )}
-        {onAsk && (
-          <button aria-label={tr('询问 ChatGPT')} title={tr('询问 ChatGPT')} onClick={onAsk}>
-            <MessageSquare size={16} />
+      {compactTranslation ? (
+        <>
+          <div
+            className={`translation-result ${translation ? '' : 'empty'}`}
+            role="status"
+            aria-live="polite"
+            aria-busy={busy}
+          >
+            {translation || tr(status) || tr('正在翻译…')}
+          </div>
+          <button
+            className="icon-button translation-read"
+            aria-label={tr(speaking ? '停止朗读' : '朗读译文')}
+            title={tr(speaking ? '停止朗读' : '朗读译文')}
+            disabled={!translation}
+            onClick={() => (speaking ? stop() : void speak(translation))}
+          >
+            {speaking ? <Square size={16} /> : <Volume2 size={18} />}
           </button>
-        )}
-        <button aria-label={tr(standalone ? '关闭翻译界面' : '关闭划词工具')} onClick={onClose}>
-          <X size={16} />
-        </button>
-      </div>
+        </>
+      ) : (
+        <div className="selection-actions">
+          <button
+            title={tr('复制选区')}
+            aria-label={tr('复制选区')}
+            onClick={() => copy(sourceText)}
+          >
+            {copied ? <span className="copy-done">{tr('已复制')}</span> : <Copy size={16} />}
+          </button>
+          <button
+            aria-label={tr('翻译')}
+            title={tr('翻译')}
+            disabled={!api.ready || (standalone && !sourceText.trim())}
+            onClick={() => (standalone ? void translate() : void revealTranslation())}
+          >
+            <Languages size={16} />
+            {standalone && tr('翻译')}
+          </button>
+          <button aria-label={tr('朗读选区')} onClick={() => speak(sourceText)}>
+            <Volume2 size={17} />
+          </button>
+          {speaking && (
+            <>
+              {playbackReady && (
+                <button
+                  aria-label={tr(paused ? '继续朗读' : '暂停朗读')}
+                  onClick={paused ? resume : pause}
+                >
+                  {paused ? <Play size={16} /> : <Pause size={16} />}
+                </button>
+              )}
+              <button aria-label={tr('停止朗读')} onClick={stop}>
+                <Square size={16} />
+              </button>
+            </>
+          )}
+          {onAsk && (
+            <button aria-label={tr('询问 ChatGPT')} title={tr('询问 ChatGPT')} onClick={onAsk}>
+              <MessageSquare size={16} />
+            </button>
+          )}
+          {!standalone && (
+            <button
+              aria-label={tr('翻译设置')}
+              title={tr('翻译设置')}
+              onClick={() => setExpanded(!expanded)}
+            >
+              <Settings2 size={16} />
+            </button>
+          )}
+          <button aria-label={tr(standalone ? '关闭翻译界面' : '关闭划词工具')} onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
       {expanded && (
         <div className="translation-content">
           <div className="translation-heading">
@@ -618,7 +640,7 @@ export default function SelectionFlyout({
           </p>
         </div>
       )}
-      {!expanded && status && (
+      {!expanded && !compactTranslation && status && (
         <p className="translation-status compact-speech-status" role="status">
           {tr(status)}
         </p>

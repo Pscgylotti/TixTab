@@ -35,6 +35,47 @@ test.beforeEach(async ({ page }) => {
     buffer: Buffer.from(await pdf.save()),
   });
   await expect(page.locator('.busy-overlay')).toHaveCount(0);
+  await expect(page.locator('.reading-continuous')).toBeVisible();
+});
+test('a background picture is protected up to 8 mm from the painted edge at different zoom levels', async ({
+  page,
+}) => {
+  const results = await page.evaluate(async () => {
+    const { ScratchEraseSession } = await import('/src/scratchErase.ts' as string);
+    const { blankPage } = await import('/src/model.ts' as string);
+    const { inkProtectionScreenRadius } = await import('/src/eraserRadius.ts' as string);
+    const paper = blankPage(400, 400);
+    paper.images = [{ id: 'photo', kind: 'image', x: 0, y: 0, width: 400, height: 400, data: '' }];
+    paper.strokes = [
+      {
+        id: 'line',
+        tool: 'ballpoint',
+        color: 'black',
+        size: 12,
+        points: [
+          [40, 100, 1],
+          [300, 100, 1],
+        ],
+      },
+    ];
+    const guard = inkProtectionScreenRadius(new PointerEvent('pointermove'));
+    const flags: boolean[] = [];
+    for (const zoom of [0.5, 1, 2.5]) {
+      const rect = new DOMRect(0, 0, 400 * zoom, 400 * zoom);
+      for (const touched of [false, true]) {
+        const session = new ScratchEraseSession([{ page: paper, rect }]);
+        const sample = (y: number, radius: number) =>
+          session.sample(paper, rect, [140, y, 1], [140, y, 1], radius, guard);
+        if (touched) sample(100, 9);
+        for (const delta of [-1, 1]) {
+          sample(106 + ((96 * 0.8) / 2.54 + delta) / zoom, 0.5);
+          flags.push(session.apply({ pages: [paper] }).pages[0].images.length === 0);
+        }
+      }
+    }
+    return flags;
+  });
+  expect(results).toEqual(Array.from({ length: 6 }).flatMap(() => [false, true]));
 });
 for (const [label, mode] of [
   ['单页标注', 'single'],

@@ -57,6 +57,23 @@ export function drawPaperPattern(
   ctx.lineWidth = 0.6;
   ctx.beginPath();
   if (page.paper === 'dots') {
+    // A full draft can contain millions of dots, even in a tiny thumbnail.
+    // Tile the same page-space dot instead of constructing that many path segments.
+    if ((right - x0) * (bottom - y0) > 20000 * step * step) {
+      const tile = document.createElement('canvas');
+      tile.width = tile.height = step;
+      const paint = tile.getContext('2d')!;
+      paint.fillStyle = ctx.fillStyle;
+      paint.beginPath();
+      paint.arc(step / 2, step / 2, 0.65, 0, Math.PI * 2);
+      paint.fill();
+      const pattern = ctx.createPattern(tile, 'repeat');
+      if (pattern) {
+        ctx.fillStyle = pattern;
+        ctx.fillRect(x0, y0, right - x0, bottom - y0);
+        return;
+      }
+    }
     for (let y = y0 + step / 2; y < bottom; y += step)
       for (let x = x0 + step / 2; x < right; x += step) {
         ctx.moveTo(x + 0.65, y);

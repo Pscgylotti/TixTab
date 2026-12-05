@@ -1,11 +1,70 @@
 import { expect, it } from 'vitest';
-import { PDFDocument, PDFName } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { deflateSync } from 'node:zlib';
-import { sourceImages } from './pdfSourceImages';
+import { lookupRef, sourceImages } from './pdfSourceImages';
 import { polygonBox } from './pdfNightGeometry';
 async function index(doc: PDFDocument) {
   return sourceImages(await PDFDocument.load(await doc.save()));
 }
+it('parses dictionaries, text arrays and matrix operands across content stream boundaries', async () => {
+  const doc = await PDFDocument.create(),
+    page = doc.addPage([400, 600]);
+  const image = doc.context.register(
+    doc.context.stream(new Uint8Array([250, 0, 0]), {
+      Type: 'XObject',
+      Subtype: 'Image',
+      Width: 1,
+      Height: 1,
+      ColorSpace: 'DeviceRGB',
+      BitsPerComponent: 8,
+    }),
+  );
+  page.node.set(PDFName.of('Resources'), doc.context.obj({ XObject: { I: image } }));
+  for (const content of [
+    '/P <</MCID',
+    '133 >>BDC [(fake /I Do) 20',
+    '(more text)] TJ EMC q 40 0 0',
+    '30 10 20 cm /I Do Q',
+  ])
+    page.node.addContentStream(doc.context.register(doc.context.flateStream(content)));
+  const result = await index(doc);
+  expect(result.images[0]).toHaveLength(1);
+  expect(polygonBox(result.images[0][0].polygon)).toEqual({ x: 10, y: 20, width: 40, height: 30 });
+});
+it('retains original inline offsets after concatenation and across an image data boundary', async () => {
+  const doc = await PDFDocument.create(),
+    page = doc.addPage([400, 600]);
+  for (const content of [
+    'q 40 0 0',
+    '30 10 20 cm BI /W 1 /H 1 /BPC 8 /CS /RGB /F /AHx ID FF0000> EI Q',
+    'q 20 0 0 10 60 80 cm BI /W 1 /H 1 /BPC 8 /CS /RGB /F /AHx ID 00',
+    'FF00> EI Q',
+  ])
+    page.node.addContentStream(doc.context.register(doc.context.flateStream(content)));
+  const parsed = await PDFDocument.load(await doc.save());
+  const result = await sourceImages(parsed);
+  expect(result.images[0]).toHaveLength(2);
+  const [first, second] = result.images[0];
+  expect(first.inline!.parts).toBeUndefined();
+  expect(second.inline!.parts).toHaveLength(2);
+  const bytes = result.images[0].map((image) =>
+    (image.inline!.parts ?? [image.inline!])
+      .map((part) => {
+        const stream = lookupRef(parsed, part.stream) as PDFRawStream;
+        return (
+          new TextDecoder().decode(
+            decodePDFRawStream(stream).decode().subarray(part.start, part.end),
+          ) + (part.spaceAfter ? ' ' : '')
+        );
+      })
+      .join(''),
+  );
+  expect(bytes).toEqual(['FF0000>', '00 FF00>']);
+  expect(result.images[0].map((image) => polygonBox(image.polygon))).toEqual([
+    { x: 10, y: 20, width: 40, height: 30 },
+    { x: 60, y: 80, width: 20, height: 10 },
+  ]);
+});
 it('ignores dense vector coordinates while preserving signed fractional image transforms and cancellation', async () => {
   const doc = await PDFDocument.create(),
     page = doc.addPage([400, 600]);

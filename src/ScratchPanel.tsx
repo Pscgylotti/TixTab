@@ -31,7 +31,7 @@ export default function ScratchPanel({
   onHide: () => void;
 }) {
   useLocale();
-  const [anchor, setAnchor] = useState<DOMRect | null>(null),
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null),
     [confirm, setConfirm] = useState(false);
   const active = papers.find((p) => p.id === selected) ?? papers[0];
   return (
@@ -43,7 +43,7 @@ export default function ScratchPanel({
         className={enabled ? 'active' : ''}
         disabled={disabled}
         onClick={(e) => {
-          setAnchor(anchor ? null : e.currentTarget.getBoundingClientRect());
+          setAnchor(anchor ? null : e.currentTarget);
           setConfirm(false);
         }}
       >

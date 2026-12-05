@@ -9,8 +9,8 @@ export async function textBoxImage(box: TextBox): Promise<ImportedImage> {
   if (box.format === 'markdown')
     return (await import('./markdownTextImage')).markdownTextImage(box);
   const fontSize = box.fontSize * 2,
-    padding = 16,
-    maxWidth = 840;
+    padding = Math.min(16, (box.layoutWidth ?? 436) / 4),
+    maxWidth = (box.layoutWidth ?? 436) * 2 - padding * 2;
   const canvas = document.createElement('canvas');
   const context = canvas.getContext('2d')!;
   context.font = `${box.bold ? 600 : 400} ${fontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`;
@@ -46,7 +46,8 @@ export async function textBoxImage(box: TextBox): Promise<ImportedImage> {
     push(line);
   }
   const width =
-    Math.max(160, ...lines.map((line) => context.measureText(line).width)) + padding * 2;
+    Math.max(Math.min(160, maxWidth), ...lines.map((line) => context.measureText(line).width)) +
+    padding * 2;
   const height = lines.length * lineHeight + padding * 2;
   const svg = document.createElementNS(namespace, 'svg');
   svg.setAttribute('xmlns', namespace);

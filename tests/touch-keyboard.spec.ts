@@ -98,7 +98,9 @@ test('offline Pinyin, English, caret insertion, separators, partial candidates a
   await expect(field).toHaveValue('ac');
   await key(page, '|');
   await expect(field).toHaveValue('a|c');
-  await field.fill('');
+  await field.evaluate((el: HTMLTextAreaElement) => el.select());
+  await key(page, '{bksp}');
+  await expect(field).toHaveValue('');
   await page.getByRole('button', { name: '中文拼音', exact: true }).click();
   await letters(page, 'nihao');
   await key(page, '{space}');

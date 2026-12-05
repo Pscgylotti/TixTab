@@ -2,6 +2,24 @@ import { test, expect, type Page } from '@playwright/test';
 
 const formula = (page: Page) => page.getByRole('dialog', { name: '手写公式', exact: true });
 const source = (page: Page) => page.getByLabel('LaTeX · 可直接修改');
+test('an unrenderable nested formula stays editable after reopening its draft', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/');
+  await open(page);
+  const nested = '{'.repeat(4000) + 'x' + '}'.repeat(4000);
+  await source(page).fill(nested);
+  await expect(formula(page)).toContainText('公式预览失败');
+  await close(page);
+  await open(page);
+  await expect(source(page)).toHaveValue(nested);
+  await source(page).fill('x^2');
+  await expect(formula(page).locator('.katex')).toBeVisible();
+  await expect(formula(page)).not.toContainText('公式预览失败');
+  expect(errors).toEqual([]);
+});
 async function open(page: Page) {
   await page.getByRole('button', { name: '公式', exact: true }).click();
   await expect(source(page)).toBeEnabled();

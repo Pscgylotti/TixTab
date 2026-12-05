@@ -102,7 +102,7 @@ test('native speech uses real local phonemes, pauses/resumes, keeps device prefe
   expect(voiceLoads).toBe(0);
   await page
     .locator('.selection-actions')
-    .getByRole('button', { name: '翻译', exact: true })
+    .getByRole('button', { name: '翻译设置', exact: true })
     .click();
   await page.getByRole('button', { name: '翻译后端设置' }).click();
   await page.locator('.speech-settings summary').click();
@@ -125,7 +125,7 @@ test('native speech uses real local phonemes, pauses/resumes, keeps device prefe
       getSelection()!.addRange(range);
       el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
     });
-  await page.locator('.selection-actions button').nth(1).click();
+  await page.getByRole('button', { name: 'Translation settings', exact: true }).click();
   await page.getByRole('button', { name: 'Translation backend settings' }).click();
   await page.locator('.speech-settings summary').click();
   await expect(page.getByLabel('Speech device')).toHaveValue('GPU');

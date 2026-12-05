@@ -2,6 +2,16 @@ import { test, expect, type Page } from '@playwright/test';
 import { createRequire } from 'node:module';
 const { PDFDocument, StandardFonts } = createRequire(import.meta.url)('pdf-lib');
 async function prepare(page: Page) {
+  await page.addInitScript(() => {
+    if (localStorage.getItem('surfacetab.opusExperimental') !== 'true')
+      localStorage.setItem(
+        'surfacetab.providers.v1.translation',
+        JSON.stringify({ selected: 'local-service', profiles: {} }),
+      );
+  });
+  await page.route('http://127.0.0.1:8765/translate', (route) =>
+    route.fulfill({ json: { translation: '有竞争力的' } }),
+  );
   await page.goto('/');
   await expect(page.locator('.busy-overlay')).toHaveCount(0);
   const doc = await PDFDocument.create(),
@@ -61,9 +71,7 @@ async function checkGeometry(page: Page) {
     .toBe(true);
 }
 
-test('compact flyout clears text; expanded translation uses the available reading area', async ({
-  page,
-}) => {
+test('translation is compact and avoids selected text above and below', async ({ page }) => {
   await prepare(page);
   const doc = await PDFDocument.create(),
     font = await doc.embedFont(StandardFonts.Helvetica);
@@ -88,12 +96,12 @@ test('compact flyout clears text; expanded translation uses the available readin
     await expect(page.locator('.selection-flyout')).toHaveAttribute('data-placement', side);
     await checkGeometry(page);
     await page.getByRole('button', { name: '翻译', exact: true }).click();
-    await expect(page.locator('.selection-flyout')).toHaveAttribute('data-placement', 'overlay');
+    await expect(page.locator('.selection-flyout')).toHaveAttribute('data-placement', side);
     await checkGeometry(page);
     if (word === 'upperword')
       await page
         .locator('.selection-flyout')
-        .screenshot({ path: '.cache/translation-expanded-area.png' });
+        .screenshot({ path: '.cache/translation-compact.png' });
     expect(
       await page.locator('.selection-flyout').evaluate((el) => {
         const r = el.getBoundingClientRect(),
@@ -101,14 +109,14 @@ test('compact flyout clears text; expanded translation uses the available readin
         return (
           r.top >= v.top &&
           r.bottom <= v.bottom &&
-          r.width <= 640 &&
+          r.width <= 320 &&
           r.width < v.width * 0.9 &&
-          r.width > Math.min(300, v.width * 0.7) &&
-          r.height > v.height * 0.6
+          r.width >= Math.min(280, v.width * 0.7) &&
+          r.height <= 240
         );
       }),
     ).toBe(true);
-    await page.getByRole('button', { name: '关闭划词工具' }).click();
+    await page.keyboard.press('Escape');
   }
 });
 
@@ -141,14 +149,14 @@ test('blank page clicks dismiss selection flyout; controls preserve it in every 
   for (const mode of ['单页标注', '连续页面预览', '双页预览']) {
     await page.getByRole('button', { name: mode, exact: true }).click();
     await select(page);
-    await page.getByRole('button', { name: '翻译', exact: true }).click();
+    await page.getByRole('button', { name: '翻译设置', exact: true }).click();
     await page.getByRole('button', { name: '翻译后端设置', exact: true }).click();
     await expect(page.locator('.selection-flyout')).toBeVisible();
     expect(await page.evaluate(() => getSelection()?.toString())).toBe('competitive');
-    // Expanded translations intentionally cover the paper; collapse before testing a paper click.
+    // Close settings before testing a paper click.
     await page
       .locator('.selection-actions')
-      .getByRole('button', { name: '翻译', exact: true })
+      .getByRole('button', { name: '翻译设置', exact: true })
       .click();
     const blank = (await page.locator('.textLayer').first().boundingBox())!;
     await page.mouse.click(blank.x + blank.width - 25, blank.y + 25);
@@ -216,7 +224,7 @@ test('writing hand switches panel alignment, survives reload and preserves selec
   await checkGeometry(page);
   await expect(page.locator('.selection-flyout')).toHaveAttribute('data-placement', /above|below/);
   const panel = (await page.locator('.selection-flyout').boundingBox())!;
-  await page.getByRole('button', { name: '翻译', exact: true }).click();
+  await page.getByRole('button', { name: '翻译设置', exact: true }).click();
   await expect(page.getByLabel('远程失败回退本地', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '翻译后端设置', exact: true }).click();
   await page.getByLabel('远程失败回退本地', { exact: true }).uncheck();
@@ -228,7 +236,7 @@ test('writing hand switches panel alignment, survives reload and preserves selec
   await page.getByRole('button', { name: '翻译后端设置', exact: true }).click();
   await checkGeometry(page);
   expect(await page.evaluate(() => getSelection()?.toString())).toBe('competitive');
-  await page.getByRole('button', { name: '关闭划词工具' }).click();
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByLabel('书写惯用手').selectOption('left');
   await page.getByRole('button', { name: '关闭', exact: true }).click();
@@ -248,7 +256,7 @@ test('expanded settings fit night portrait and short windows with reachable 44px
   await prepare(page);
   await page.getByRole('button', { name: '实验性夜间模式', exact: true }).click();
   await select(page);
-  await page.getByRole('button', { name: '翻译', exact: true }).click();
+  await page.getByRole('button', { name: '翻译设置', exact: true }).click();
   await page.getByRole('button', { name: '翻译后端设置', exact: true }).click();
   await page.getByLabel('翻译后端类型').selectOption('llm');
   for (const size of [

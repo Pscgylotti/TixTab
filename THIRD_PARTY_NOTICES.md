@@ -80,6 +80,8 @@ Generated from the locked dependency tree, including development tools. Exact pa
 | @mintplex-labs/piper-tts-web | 1.0.5 | MIT | git@github.com:Mintplex-Labs/piper-tts-web |
 | @noble/hashes | 1.8.0 | MIT | https://github.com/paulmillr/noble-hashes |
 | @noble/hashes | 2.4.0 | MIT | https://github.com/paulmillr/noble-hashes |
+| @openai/codex | 0.159.0 | Apache-2.0 | https://github.com/openai/codex |
+| @openai/codex | 0.159.0-win32-x64 | Apache-2.0 | https://github.com/openai/codex |
 | @parcel/watcher | 2.6.0 | MIT | https://github.com/parcel-bundler/watcher |
 | @parcel/watcher-win32-x64 | 2.6.0 | MIT | https://github.com/parcel-bundler/watcher |
 | @pdf-lib/standard-fonts | 1.0.0 | MIT | https://github.com/Hopding/standard-fonts |
@@ -360,6 +362,7 @@ Generated from the locked dependency tree, including development tools. Exact pa
 | detect-node | 2.1.0 | MIT | https://github.com/iliakan/detect-node |
 | detect-node-es | 1.1.0 | MIT | https://github.com/thekashey/detect-node |
 | devlop | 1.1.0 | MIT | wooorm/devlop |
+| diff | 9.0.0 | BSD-3-Clause | https://github.com/kpdecker/jsdiff |
 | dir-compare | 4.2.0 | MIT | https://github.com/gliviu/dir-compare |
 | dmg-builder | 26.15.3 | MIT | https://github.com/electron-userland/electron-builder |
 | dompurify | 3.4.16 | (MPL-2.0 OR Apache-2.0) | git://github.com/cure53/DOMPurify |

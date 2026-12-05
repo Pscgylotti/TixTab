@@ -70,6 +70,32 @@ function verifyBuildFolder(folder) {
 }
 verifyBuildFolder('dist');
 verifyBuildFolder('electron');
+const vendor = 'node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc';
+const privateCli = join(dirname(dirname(archive)), 'native/codex');
+for (const file of [
+  'codex-package.json',
+  'bin/codex.exe',
+  'codex-path/rg.exe',
+  'codex-resources/codex-command-runner.exe',
+  'codex-resources/codex-windows-sandbox-setup.exe',
+]) {
+  const hash = (location) => createHash('sha256').update(readFileSync(location)).digest('hex');
+  assert.equal(
+    hash(join(privateCli, file)),
+    hash(join(vendor, file)),
+    'Private Codex runtime differs: ' + file,
+  );
+}
+for (const name of ['LICENSE', 'NOTICE'])
+  assert.deepEqual(
+    readFileSync(join(privateCli, 'licenses', name)),
+    readFileSync(join('native/codex-licenses', name)),
+  );
+assert.deepEqual(
+  readFileSync(join(dirname(dirname(archive)), 'native/TixTab.ProjectDrag.dll')),
+  readFileSync('.cache/project-drag/Release/TixTab.ProjectDrag.dll'),
+  'Native project drag helper differs',
+);
 assert.ok(
   !entries.some((name) => /\/(?:\.claude|\.cache|tests|test-results)\//.test(name)),
   'Private or test data must not ship',
